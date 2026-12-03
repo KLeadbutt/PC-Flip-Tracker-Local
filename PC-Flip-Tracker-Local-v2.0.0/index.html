@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#0b1018" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="PC Flip" />
+  <link rel="apple-touch-icon" href="icon-192.png" />
+  <link rel="manifest" href="manifest.json" />
+  <link rel="stylesheet" href="styles.css" />
+  <title>PC Flip Tracker</title>
+</head>
+<body>
+  <div id="app">
+    <section id="mainView" class="main-view hidden">
+      <header class="app-header">
+        <div>
+          <h1 id="pageTitle">Dashboard</h1>
+          <p id="pageSubtitle">Your private offline tracker.</p>
+        </div>
+        <div class="profit-badge">
+          <span>Realized profit</span>
+          <strong id="profitValue">$0.00</strong>
+        </div>
+      </header>
+
+      <main class="content">
+        <section id="dashboardPage" class="page active">
+          <div class="metric-grid">
+            <div class="card metric"><span>Inventory Value</span><strong id="inventoryValue">$0.00</strong></div>
+            <div class="card metric"><span>Total Spent</span><strong id="totalSpent">$0.00</strong></div>
+            <div class="card metric"><span>Total Sales</span><strong id="totalSales">$0.00</strong></div>
+            <div class="card metric"><span>In Stock Parts</span><strong id="stockCount">0</strong></div>
+          </div>
+          <div class="card">
+            <h2>Recent Activity</h2>
+            <div id="recentActivity" class="mini-list"></div>
+          </div>
+        </section>
+
+        <section id="inventoryPage" class="page">
+          <div class="card compact">
+            <h2>Add Part</h2>
+            <div class="form-grid">
+              <select id="partCategory">
+                <option>CPU</option><option>GPU</option><option>Motherboard</option><option>RAM</option>
+                <option>Storage</option><option>PSU</option><option>Case</option><option>Cooler</option>
+                <option>Fans</option><option>Cables</option><option>Full PC</option><option selected>Other</option>
+              </select>
+              <input id="partName" placeholder="Part name" />
+              <input id="partPrice" inputmode="decimal" placeholder="Price" />
+              <input id="partQty" inputmode="numeric" pattern="[0-9]*" placeholder="Qty" value="1" />
+              <input id="partSource" placeholder="Source" />
+              <button id="addPartBtn" class="primary">Add</button>
+            </div>
+          </div>
+          <div class="card compact">
+            <div class="toolbar-row">
+              <input id="inventorySearch" placeholder="Search inventory..." />
+              <select id="inventoryStatusFilter">
+                <option>All</option><option>In Stock</option><option>Used</option>
+              </select>
+              <button id="inventorySelectBtn">Select</button>
+            </div>
+          </div>
+          <div id="inventorySelectionBar" class="selection-bar hidden">
+            <span id="inventorySelectionCount">0 selected</span>
+            <div class="selection-actions">
+              <button id="inventoryEditSelectedBtn">Edit</button>
+              <button id="inventoryBuildSelectedBtn" class="primary">Create Build</button>
+              <button id="inventoryDeleteSelectedBtn" class="danger">Delete</button>
+            </div>
+          </div>
+          <div id="inventoryList" class="list"></div>
+        </section>
+
+        <section id="buildsPage" class="page">
+          <div class="card compact">
+            <div class="toolbar-row">
+              <button id="newBuildBtn" class="primary">New Build</button>
+              <button id="setSaleBtn">Set Sale</button>
+              <button id="deleteBuildBtn" class="danger">Delete</button>
+              <input id="buildSearch" placeholder="Search builds..." />
+            </div>
+          </div>
+
+          <div id="buildsList" class="list"></div>
+
+          <div class="card">
+            <div class="section-heading">
+              <h2 id="selectedBuildTitle">Parts Used</h2>
+              <span id="selectedBuildHint">Select a build</span>
+            </div>
+            <div class="toolbar-row">
+              <select id="availablePartSelect"></select>
+              <button id="usePartBtn" class="primary">Use Part</button>
+            </div>
+            <div id="buildPartsList" class="mini-list"></div>
+          </div>
+        </section>
+
+        <section id="notesPage" class="page">
+          <div class="card compact">
+            <div class="toolbar-row">
+              <button id="newNoteBtn" class="primary">New Notepad</button>
+              <button id="deleteNoteBtn" class="danger">Delete</button>
+              <input id="notesSearch" placeholder="Search notes..." />
+            </div>
+          </div>
+          <div id="noteTabs" class="tabs"></div>
+          <div class="card editor-card">
+            <input id="noteTitle" class="note-title" placeholder="Notepad title" />
+            <textarea id="noteBody" placeholder="Write notes here..."></textarea>
+            <p id="noteSaveStatus" class="save-status">Saved</p>
+          </div>
+        </section>
+
+        <section id="settingsPage" class="page">
+          <div class="card">
+            <h2>Local data &amp; backups</h2>
+            <p class="muted">Data lives on this device. Export regular backups; deleting the app or clearing website data may erase records.</p>
+            <button id="exportBtn" class="primary">Export Backup</button>
+            <button id="importBtn">Restore Backup</button>
+            <input id="backupFile" type="file" accept=".json,application/json" hidden />
+            <p id="backupStatus" class="muted"></p>
+            <button id="refreshBtn">Refresh Data</button>
+          </div>
+          <div class="card">
+            <h2>Install on iPhone</h2>
+            <p>Open this page in Safari, tap Share, then tap Add to Home Screen.</p>
+            <p id="mobileVersion" class="muted"></p>
+          </div>
+        </section>
+      </main>
+
+      <nav class="bottom-nav">
+        <button data-page="dashboardPage" class="active">🏠<span>Home</span></button>
+        <button data-page="inventoryPage">📦<span>Parts</span></button>
+        <button data-page="buildsPage">💻<span>Builds</span></button>
+        <button data-page="notesPage">📝<span>Notes</span></button>
+        <button data-page="settingsPage">⚙️<span>Settings</span></button>
+      </nav>
+    </section>
+  </div>
+
+  <script src="local-db.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
