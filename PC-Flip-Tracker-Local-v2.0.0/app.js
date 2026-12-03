@@ -1,5 +1,5 @@
 
-const APP_VERSION = "2.1.1-local";
+const APP_VERSION = "2.2.0-local";
 
 let state = {
   inventory: [],
@@ -31,6 +31,7 @@ async function init(){
   $("mobileVersion").textContent = `Mobile app version: v${APP_VERSION}`;
   showPage("dashboardPage");
   showLastBackup();
+  await Experimental.init().catch(e=>{console.error("Experimental init failed",e);});
   Sync.init();
   registerServiceWorker();
   navigator.storage?.persist?.().catch(()=>{});
@@ -162,10 +163,12 @@ function renderAll(){
   renderAvailableParts();
   renderBuildParts();
   renderNotes();
+  Experimental.render();
 }
 
 function showPage(pageId){
   const titles = {
+    experimentalPage:["Experimental","Try new features without changing your main workflow."],
     dashboardPage:["Dashboard","Your private, offline PC flipping tracker."],
     inventoryPage:["Inventory","Add parts while you are on the go."],
     buildsPage:["Builds","Track build cost, sale price, and profit."],
@@ -177,6 +180,7 @@ function showPage(pageId){
   document.querySelectorAll(".bottom-nav button").forEach(b => b.classList.toggle("active", b.dataset.page === pageId));
   $("pageTitle").textContent = titles[pageId][0];
   $("pageSubtitle").textContent = titles[pageId][1];
+  if(pageId==="experimentalPage") Experimental.render();
 }
 
 function updateProfitAndDashboard(){

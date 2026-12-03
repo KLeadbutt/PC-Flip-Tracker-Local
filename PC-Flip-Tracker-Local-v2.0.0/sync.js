@@ -119,7 +119,7 @@ const Sync = (() => {
     catch(e){status(e?.message||'Synchronization failed. Local data retained.');}
     finally{busy=false;controls();}
   }
-  async function perform(){
+  async function performCore(){
     const s=session;if(!s)return;
     if(!navigator.onLine){status('Offline — changes remain on this device.');return;}
     if(document.visibilityState==='hidden')return;
@@ -134,6 +134,51 @@ const Sync = (() => {
     if(action==='push'){if(SyncCore.canonical(await current())!==SyncCore.canonical(local))throw new Error('Local data changed during sync. Try again.');await push(s,local,cloud);stamp(s,lh);status('Local changes uploaded (encrypted).');}
     else if(action==='pull'){await pull(cloud.data,local);stamp(s,cloud.hash);status('Cloud changes downloaded.');}
     else{stamp(s,lh);status('Up to date.');}
+  }
+  // Independent encrypted snapshot and baseline; core records are never touched here.
+  const expPath='/contents/experimental.enc.json';
+  let expConflict=null;
+  const expMeta=s=>'pc-flip-experimental-base-v1:'+s.repo.toLowerCase()+':'+s.branch;
+  const expHash=async d=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(SyncCore.canonical(d)))),n=>n.toString(16).padStart(2,'0')).join('');
+  function expStatus(message){el('expSyncStatus').textContent=message;el('expSyncResolve').hidden=!expConflict;}
+  function expStamp(s,h){if(!store(expMeta(s),h))throw Error('Could not save experimental sync baseline.');}
+  async function expRemote(s){
+    const r=await api(s,expPath+'?ref='+encodeURIComponent(s.branch));if(r.status===404)return null;if(!r.ok)throw Error('Experimental download failed ('+r.status+').');
+    const j=await r.json();if(j.type!=='file'||j.encoding!=='base64'||typeof j.sha!=='string'||typeof j.content!=='string')throw Error('Invalid experimental cloud file.');
+    const d=Experimental.validate(await SyncCore.unseal(JSON.parse(new TextDecoder().decode(SyncCore.unb64(j.content))),s.pass,'experimental-data'));
+    return {data:d,sha:j.sha,hash:await expHash(d)};
+  }
+  async function expPush(s,d,cloud){
+    Experimental.validate(d);const bytes=new TextEncoder().encode(JSON.stringify(await SyncCore.seal(d,s.pass,'experimental-data')));if(bytes.length>900000)throw Error('Experimental snapshot too large. Export a backup.');
+    const r=await api(s,expPath,{method:'PUT',body:{message:'Update encrypted experimental snapshot',content:SyncCore.b64(bytes),branch:s.branch,...(cloud?{sha:cloud.sha}:{})}});if(!r.ok)throw Error('Experimental upload failed ('+r.status+'); retry sync.');
+  }
+  async function performExperimental(){
+    const s=session;if(!s||!Experimental.isReady()||!navigator.onLine||document.visibilityState==='hidden')return;
+    await verify(s);const local=await Experimental.current(),lh=await expHash(local),cloud=await expRemote(s),base=read(expMeta(s));
+    const action=SyncCore.decision({local:lh,remote:cloud?.hash??null,base,isEmpty:Experimental.isEmpty(local)});
+    if(action==='missing'){expConflict=null;expStatus('Experimental cloud file missing; restore from GitHub history. Local data retained.');return;}
+    if(action==='conflict'){expConflict={local,lh,cloud};expStatus('Experimental conflict — both copies retained. Choose a copy in Settings.');return;}
+    expConflict=null;
+    if(action==='push'){if(await expHash(await Experimental.current())!==lh)throw Error('Experimental records changed; retry sync.');await expPush(s,local,cloud);expStamp(s,lh);}
+    else if(action==='pull'){await Experimental.replaceFromCloud(cloud.data,local);expStamp(s,cloud.hash);}
+    else expStamp(s,lh);
+    expStatus('Experimental data synchronized · '+new Date().toLocaleTimeString());
+  }
+  async function perform(){
+    try{await performCore();}catch(e){status(e.message||'Core sync failed.');}
+    try{await performExperimental();}catch(e){expStatus(e.message||'Experimental sync failed.');}
+  }
+  async function resolveExperimental(choice){
+    if(!session||!expConflict||busy)return;
+    if(!confirm('Use the '+choice+' experimental copy? Both current copies will be saved for recovery.'))return;
+    await exclusive(async()=>{try{
+      const s=session,c=expConflict;await verify(s);const local=await Experimental.current(),cloud=await expRemote(s);
+      if(!cloud||cloud.sha!==c.cloud.sha||await expHash(local)!==c.lh)throw Error('Experimental copies changed; sync again before resolving.');
+      await Experimental.recovery({saved_at:new Date().toISOString(),local,cloud:cloud.data});el('expSyncRecovery').hidden=false;
+      if(choice==='device'){if(await expHash(await Experimental.current())!==c.lh)throw Error('Local experimental data changed.');await expPush(s,local,cloud);expStamp(s,c.lh);}
+      else{await Experimental.replaceFromCloud(cloud.data,local);expStamp(s,cloud.hash);}
+      expConflict=null;expStatus('Experimental conflict resolved. Recovery copies available.');
+    }catch(e){expStatus(e.message);}});
   }
   const run=()=>{if(session&&!busy)return exclusive(perform);};
   async function connect(){
@@ -168,7 +213,7 @@ const Sync = (() => {
     if(!session)return;
     await exclusive(async()=>{await saveTrust(session);status('Device trusted. Sync will unlock automatically next time.');});
   }
-  function disconnect(){if(busy)return;forget(trustKey);el('syncTrust').checked=false;session=null;conflict=null;clearTimeout(timer);el('syncToken').value='';el('syncPass').value='';status('Locked. Local inventory is still available.');controls();}
+  function disconnect(){if(busy)return;forget(trustKey);el('syncTrust').checked=false;session=null;conflict=null;expConflict=null;expStatus('Experimental sync locked.');clearTimeout(timer);el('syncToken').value='';el('syncPass').value='';status('Locked. Local inventory is still available.');controls();}
   function download(data,name){const a=document.createElement('a');const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),30000);}
   async function recoveryStore(value){const db=await database();return new Promise((resolve,reject)=>{const tx=db.transaction('data','readwrite');tx.objectStore('data').put(value,'syncRecovery');tx.oncomplete=resolve;tx.onabort=tx.onerror=()=>reject(new Error('Could not preserve recovery copies. Conflict not resolved.'));});}
   async function recoveryLoad(){const db=await database();return new Promise((resolve,reject)=>{const tx=db.transaction('data','readonly');const req=tx.objectStore('data').get('syncRecovery');req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error);});}
@@ -194,7 +239,7 @@ const Sync = (() => {
     el('syncExportCloud').onclick=()=>{if(conflict)download(conflict.cloud.data,'pc-flip-conflict-cloud.json');};
     el('syncRecovery').onclick=()=>{if(lastRecovery)download(lastRecovery,'pc-flip-recovery-copies.json');};
     recoveryLoad().then(r=>{lastRecovery=r;controls();}).catch(()=>{});
-    window.addEventListener('tracker-data-changed',()=>schedule());window.addEventListener('online',()=>schedule(0));window.addEventListener('focus',()=>schedule(1000));document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')schedule(1000);});
+    el('expSyncKeepLocal').onclick=()=>resolveExperimental('device');el('expSyncUseCloud').onclick=()=>resolveExperimental('cloud');el('expSyncRecovery').onclick=async()=>{try{const r=await Experimental.recovery();if(r)download(r,'pc-flip-experimental-recovery.json');}catch(e){expStatus(e.message);}};Experimental.recovery().then(r=>{el('expSyncRecovery').hidden=!r;}).catch(()=>{});window.addEventListener('experimental-data-changed',()=>schedule());window.addEventListener('tracker-data-changed',()=>schedule());window.addEventListener('online',()=>schedule(0));window.addEventListener('focus',()=>schedule(1000));document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')schedule(1000);});
     setInterval(()=>{if(session&&document.visibilityState==='visible')run();},60000);controls();autoUnlock();
   }
   return {init};
