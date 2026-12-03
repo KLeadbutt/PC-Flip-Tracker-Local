@@ -43,7 +43,18 @@
         <section id="inventoryPage" class="page">
           <div class="card compact inventory-tools">
             <div class="inventory-search-row"><input id="inventorySearch" placeholder="Search inventory..." aria-label="Search inventory" /><button id="openPartForm" class="primary add-part-toggle" aria-label="Add part" aria-expanded="false" aria-controls="partFormPanel">+</button></div>
-            <div class="inventory-filter-row"><select id="inventoryStatusFilter" aria-label="Filter inventory status"><option>All</option><option>In Stock</option><option>Pending</option><option>Used</option></select><button id="inventorySelectBtn">Select</button></div>
+            <div class="inventory-filter-row"><button id="toggleInventoryFilters" class="filter-toggle" aria-expanded="false" aria-controls="inventoryFilters"><span>Filters <span id="filterCount"></span></span><span id="filterChevron" aria-hidden="true">⌄</span></button><button id="inventorySelectBtn">Select</button></div>
+            <div id="inventoryFilters" class="inventory-filter-panel hidden">
+              <div class="filter-grid">
+                <label>Component type<select id="inventoryCategoryFilter"><option value="">All types</option></select></label>
+                <label>Brand<select id="inventoryBrandFilter"><option value="">All brands</option></select></label>
+                <label>Status<select id="inventoryStatusFilter"><option>All</option><option>In Stock</option><option>Pending</option><option>Used</option></select></label>
+                <label>Source<select id="inventorySourceFilter"><option value="">All sources</option></select></label>
+                <div id="inventorySpecFilters" class="filter-grid filter-wide"></div>
+                <label class="filter-wide">Sort by<select id="inventorySort"><option value="newest">Newest added</option><option value="oldest">Oldest added</option><option value="category">Component type</option><option value="brand">Brand</option><option value="socket">Socket type</option><option value="name">Name (A–Z)</option><option value="priceAsc">Unit price (low to high)</option><option value="priceDesc">Unit price (high to low)</option><option value="valueDesc">Total value (high to low)</option><option value="quantity">Quantity (high to low)</option></select></label>
+              </div>
+              <button id="clearInventoryFilters" class="filter-reset">Reset filters</button>
+            </div><p id="inventoryResults" class="muted filter-results" aria-live="polite"></p>
           </div>
           <div id="partFormPanel" class="card hidden">
             <div class="part-form-heading"><h2 id="partFormTitle">Add Part</h2><button id="cancelPartForm" aria-label="Close part form">Cancel</button></div>
@@ -134,7 +145,7 @@
             <button id="checkUpdateBtn">Check for Updates</button>
             <button id="applyUpdateBtn" class="primary" hidden>Apply Update</button>
             <p id="updateStatus" class="muted" role="status"></p>
-            <details><summary>Changelog</summary><h3>v2.0.3</h3><ul><li>Compact inventory search with a collapsible add/edit form.</li><li>Brand, model and category-specific specifications.</li><li>Existing parts and pending purchases remain compatible.</li></ul><h3>v2.0.2</h3><ul><li>Track future purchases in Parts.</li><li>Mark pending parts Bought or Not Bought; adjust actual purchase price.</li><li>Pending purchases excluded from spending, stock and builds.</li></ul><h3>v2.0.1</h3><ul><li>Correct local dates for new inventory and builds.</li><li>Quiet update controls and status in Settings.</li><li>Last backup export timestamp.</li></ul><h3>v2.0.0</h3><p>Initial offline Local Edition with inventory, builds, notes and backups.</p></details>
+            <details><summary>Changelog</summary><h3>v2.0.4</h3><ul><li>Collapsible inventory filters by component, brand, status, source and recorded specifications.</li><li>Inventory sorting and matching result count.</li></ul><h3>v2.0.3</h3><ul><li>Compact inventory search with a collapsible add/edit form.</li><li>Brand, model and category-specific specifications.</li><li>Existing parts and pending purchases remain compatible.</li></ul><h3>v2.0.2</h3><ul><li>Track future purchases in Parts.</li><li>Mark pending parts Bought or Not Bought; adjust actual purchase price.</li><li>Pending purchases excluded from spending, stock and builds.</li></ul><h3>v2.0.1</h3><ul><li>Correct local dates for new inventory and builds.</li><li>Quiet update controls and status in Settings.</li><li>Last backup export timestamp.</li></ul><h3>v2.0.0</h3><p>Initial offline Local Edition with inventory, builds, notes and backups.</p></details>
           </div>
           <div class="card">
             <h2>Install on iPhone</h2>

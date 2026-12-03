@@ -1,5 +1,5 @@
 
-const APP_VERSION = "2.0.3-local";
+const APP_VERSION = "2.0.4-local";
 
 let state = {
   inventory: [],
@@ -104,7 +104,22 @@ function bindUI(){
   $("partCategory").addEventListener("change", () => renderPartSpecs({}));
   $("partPending").addEventListener("change", updatePartFormButton);
   $("inventorySearch").addEventListener("input", renderInventory);
-  $("inventoryStatusFilter").addEventListener("change", renderInventory);
+  $("toggleInventoryFilters").addEventListener("click", () => {
+    const open = $("inventoryFilters").classList.toggle("hidden") === false;
+    $("toggleInventoryFilters").setAttribute("aria-expanded", String(open));
+    $("filterChevron").textContent = open ? "⌃" : "⌄";
+  });
+  ["inventoryCategoryFilter","inventoryBrandFilter","inventoryStatusFilter","inventorySourceFilter","inventorySort"].forEach(id=>$(id).addEventListener("change",()=>{
+    if(id==="inventoryCategoryFilter") inventorySpecSelection={};
+    renderInventory();
+  }));
+  $("inventorySpecFilters").addEventListener("change",e=>{
+    if(e.target.dataset.filterSpec){ inventorySpecSelection[e.target.dataset.filterSpec]=e.target.value; renderInventory(); }
+  });
+  $("clearInventoryFilters").addEventListener("click",()=>{
+    ["inventoryCategoryFilter","inventoryBrandFilter","inventorySourceFilter"].forEach(id=>$(id).value="");
+    $("inventoryStatusFilter").value="All"; $("inventorySort").value="newest"; inventorySpecSelection={}; renderInventory();
+  });
   $("inventorySelectBtn").addEventListener("click", toggleInventorySelectMode);
   $("inventoryEditSelectedBtn").addEventListener("click", editSelectedInventory);
   $("inventoryBuildSelectedBtn").addEventListener("click", createBuildFromSelectedInventory);
@@ -253,17 +268,56 @@ async function addPart(){
   }catch(e){error.textContent=e.message;}finally{btn.disabled=false;}
 }
 
+let inventorySpecSelection = {};
+const filterKey = value => String(value ?? "").trim().toLowerCase();
+const filterText = (a,b) => String(a??"").localeCompare(String(b??""),undefined,{numeric:true,sensitivity:"base"});
+function filterOptions(rows, getter){
+  const values=new Map();
+  for(const row of rows){const label=String(getter(row)??"").trim();const key=filterKey(label);if(!values.has(key))values.set(key,label||"Not specified");}
+  return [...values].sort((a,b)=>a[0]===""?1:b[0]===""?-1:filterText(a[1],b[1])).map(([key,label])=>[key===""?"missing":"value:"+key,label]);
+}
+function filterMatch(value,selected){return !selected || (selected==="missing"? !filterKey(value):selected==="value:"+filterKey(value));}
+function fillFilter(select,rows,getter,allLabel,selected=select.value){
+  const options=filterOptions(rows,getter);
+  // Retain a selected value even if its last matching record was removed.
+  if(selected&&!options.some(([key])=>key===selected))options.push([selected,selected==="missing"?"Not specified":selected.slice(6)]);
+  select.replaceChildren(new Option(allLabel,""),...options.map(([key,label])=>new Option(label,key)));
+  select.value=selected;
+}
+function inventoryFilterRows(parts,q,status,category,brand,source,specs,sort){
+  const rows=parts.filter(p=> (!q||JSON.stringify(p).toLowerCase().includes(q)) && (status==="All"||p.status===status) && filterMatch(p.category,category) && filterMatch(p.brand,brand) && filterMatch(p.source,source) && Object.entries(specs).every(([key,value])=>filterMatch(p.specs?.[key],value)));
+  const textSort=(a,b,key)=>{const av=key(a),bv=key(b);return (!filterKey(av)&&filterKey(bv)?1:filterKey(av)&&!filterKey(bv)?-1:filterText(av,bv))||b.id-a.id;};
+  const comparators={newest:(a,b)=>b.id-a.id,oldest:(a,b)=>a.id-b.id,category:(a,b)=>textSort(a,b,p=>p.category),brand:(a,b)=>textSort(a,b,p=>p.brand),socket:(a,b)=>textSort(a,b,p=>p.specs?.socket),name:(a,b)=>textSort(a,b,p=>p.name),priceAsc:(a,b)=>a.price-b.price,priceDesc:(a,b)=>b.price-a.price,valueDesc:(a,b)=>lineCost(b)-lineCost(a),quantity:(a,b)=>qtyOf(b)-qtyOf(a)};
+  return rows.sort(comparators[sort]||comparators.newest);
+}
 function renderInventory(){
   ensureInventorySelectionState();
   pruneInventorySelection();
+  const parts=state.inventory;
+  fillFilter($("inventoryCategoryFilter"),parts,p=>p.category,"All types");
+  const category=$("inventoryCategoryFilter").value;
+  const categoryRows=parts.filter(p=>filterMatch(p.category,category));
+  fillFilter($("inventoryBrandFilter"),categoryRows,p=>p.brand,"All brands");
+  fillFilter($("inventorySourceFilter"),categoryRows,p=>p.source,"All sources");
+  const keys=new Map();
+  if(category){for(const p of categoryRows)for(const [key,label] of PART_SPECS[p.category]||[])keys.set(key,label);}
+  else {keys.set("socket","Socket type");for(const fields of Object.values(PART_SPECS))for(const [key,label] of fields)if(!keys.has(key)&&parts.some(p=>filterKey(p.specs?.[key])))keys.set(key,label);}
+  const panel=$("inventorySpecFilters");panel.replaceChildren();
+  for(const [key,label] of keys){
+    const wrap=document.createElement("label");wrap.textContent=label;
+    const select=document.createElement("select");select.dataset.filterSpec=key;
+    fillFilter(select,categoryRows,p=>p.specs?.[key],"Any",inventorySpecSelection[key]||"");wrap.append(select);panel.append(wrap);
+  }
+  const specs=Object.fromEntries(Object.entries(inventorySpecSelection).filter(([key,value])=>keys.has(key)&&value));
+  const status=$("inventoryStatusFilter").value,brand=$("inventoryBrandFilter").value,source=$("inventorySourceFilter").value,sort=$("inventorySort").value;
+  const rows=inventoryFilterRows(parts,$("inventorySearch").value.trim().toLowerCase(),status,category,brand,source,specs,sort);
+  const count=Number(!!category)+Number(!!brand)+Number(!!source)+Number(status!=="All")+Object.keys(specs).length+Number(sort!=="newest");
+  $("filterCount").textContent=count?"("+count+")":"";
+  $("toggleInventoryFilters").classList.toggle("filters-active",count>0);
+  $("inventoryResults").textContent=`${rows.length} of ${parts.length} records`;
 
-  const q = $("inventorySearch").value.toLowerCase();
-  const status = $("inventoryStatusFilter").value;
-  const rows = state.inventory.filter(p => {
-    const text = JSON.stringify(p).toLowerCase();
-    return (!q || text.includes(q)) && (status==="All" || p.status===status);
-  });
-
+  const visibleIds=new Set(rows.map(p=>Number(p.id)));
+  for(const id of state.selectedInventoryIds)if(!visibleIds.has(id))state.selectedInventoryIds.delete(id);
   const selectMode = state.inventorySelectMode;
   $("inventoryList").innerHTML = rows.map(p => {
     const isSelected = state.selectedInventoryIds.has(Number(p.id));
