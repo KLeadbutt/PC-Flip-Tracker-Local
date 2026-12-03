@@ -34,12 +34,19 @@ const SyncCore = (() => {
 })();
 
 const Sync = (() => {
-  const vaultKey='pc-flip-sync-vault-v1', repoKey='pc-flip-sync-repo-v1';
+  const vaultKey='pc-flip-sync-vault-v1', repoKey='pc-flip-sync-repo-v1', trustKey='pc-flip-sync-trust-v1';
   let session=null, busy=false, timer, conflict=null, lastRecovery=null;
   const el=id=>document.getElementById(id);
   function read(key){try{return localStorage.getItem(key);}catch{return null;}}
   function store(key,val){try{localStorage.setItem(key,val);return true;}catch{return false;}}
   function forget(key){try{localStorage.removeItem(key);}catch{}}
+  function trusted(){try{const t=JSON.parse(read(trustKey)||'null');return t&&typeof t.repo==='string'&&typeof t.pass==='string'&&t.pass.length>=16?t:null;}catch{return null;}}
+  async function saveTrust(s){
+    const vault=await SyncCore.seal({repo:s.repo,token:s.token},s.pass,'credential-vault');
+    if(!store(vaultKey,JSON.stringify(vault)))throw new Error('Could not remember the encrypted token. Device trust was not enabled.');
+    if(!store(trustKey,JSON.stringify({repo:s.repo,pass:s.pass})))throw new Error('Could not save device trust. Sync will require the passphrase next time.');
+    el('syncRemember').checked=true;
+  }
   const metaKey=s=>'pc-flip-sync-base-v1:'+s.repo.toLowerCase()+':'+s.branch;
   function meta(s){try{return JSON.parse(read(metaKey(s))||'null');}catch{return null;}}
   function stamp(s,hash){if(!store(metaKey(s),JSON.stringify({hash,time:new Date().toISOString()})))throw new Error('Could not save sync history. No automatic overwrite will occur.');}
@@ -52,11 +59,13 @@ const Sync = (() => {
     el('syncToken').disabled=busy||!!session;
     el('syncPass').disabled=busy||!!session;
     el('syncRemember').disabled=busy||!!session;
-    el('syncForget').disabled=busy||!!session||!read(vaultKey);
+    el('syncForget').disabled=busy||!!session||(!read(vaultKey)&&!read(trustKey));
+    el('syncTrust').disabled=busy;
+    if(session)el('syncTrust').checked=!!trusted();
     el('syncResolve').hidden=!conflict;
     for(const id of ['syncKeepLocal','syncUseCloud','syncExportLocal','syncExportCloud'])el(id).disabled=busy||!conflict;
     el('syncRecovery').hidden=!lastRecovery;
-    el('syncState').textContent=session?'Unlocked for this session':read(vaultKey)?'Locked — enter sync passphrase':'Not connected';
+    el('syncState').textContent=session?(trusted()?'Trusted device — automatic sync enabled':'Unlocked for this session'):read(vaultKey)?'Locked — enter sync passphrase':'Not connected';
     const m=session?.branch?meta(session):null;
     el('syncLast').textContent=m?.time?'Last synchronized: '+new Date(m.time).toLocaleString():'Last synchronized: not recorded for this session';
   }
@@ -136,11 +145,30 @@ const Sync = (() => {
       if(!token){const saved=read(vaultKey);if(!saved)throw new Error('Enter a fine-grained GitHub token.');const v=await SyncCore.unseal(JSON.parse(saved),pass,'credential-vault');if(v.repo.toLowerCase()!==repo.toLowerCase())throw new Error('Saved credential is for another repository. Enter its token.');token=v.token;}
       if(!token.startsWith('github_pat_'))throw new Error('Use a fine-grained GitHub personal access token.');
       const candidate={repo,token,pass,branch:null};await verify(candidate);
-      if(el('syncRemember').checked){const vault=await SyncCore.seal({repo,token},pass,'credential-vault');if(!store(vaultKey,JSON.stringify(vault)))throw new Error('Could not store the encrypted credential. Uncheck Remember token and try again.');}else forget(vaultKey);
+      if(el('syncTrust').checked){await saveTrust(candidate);}else if(el('syncRemember').checked){forget(trustKey);const vault=await SyncCore.seal({repo,token},pass,'credential-vault');if(!store(vaultKey,JSON.stringify(vault)))throw new Error('Could not store the encrypted credential. Uncheck Remember token and try again.');}else{forget(trustKey);forget(vaultKey);}
       store(repoKey,repo);session=candidate;el('syncToken').value='';el('syncPass').value='';await perform();
     });
   }
-  function disconnect(){if(busy)return;session=null;conflict=null;clearTimeout(timer);el('syncToken').value='';el('syncPass').value='';status('Locked. Local inventory is still available.');controls();}
+  async function autoUnlock(){
+    const t=trusted();if(!t||session)return;
+    await exclusive(async()=>{
+      try{
+        const saved=read(vaultKey);if(!saved)throw new Error('Saved token missing.');
+        const v=await SyncCore.unseal(JSON.parse(saved),t.pass,'credential-vault');
+        if(v.repo.toLowerCase()!==t.repo.toLowerCase()||!v.token.startsWith('github_pat_'))throw new Error('Saved credentials do not match.');
+        session={repo:t.repo,token:v.token,pass:t.pass,branch:null};
+        el('syncRepo').value=t.repo;el('syncTrust').checked=true;
+      }catch{forget(trustKey);el('syncTrust').checked=false;status('Automatic unlock failed. Enter your passphrase again.');return;}
+      await perform();
+    });
+  }
+  async function changeTrust(){
+    if(!el('syncTrust').checked){forget(trustKey);status('Device trust disabled. Next launch requires your passphrase.');controls();return;}
+    el('syncRemember').checked=true;
+    if(!session)return;
+    await exclusive(async()=>{await saveTrust(session);status('Device trusted. Sync will unlock automatically next time.');});
+  }
+  function disconnect(){if(busy)return;forget(trustKey);el('syncTrust').checked=false;session=null;conflict=null;clearTimeout(timer);el('syncToken').value='';el('syncPass').value='';status('Locked. Local inventory is still available.');controls();}
   function download(data,name){const a=document.createElement('a');const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),30000);}
   async function recoveryStore(value){const db=await database();return new Promise((resolve,reject)=>{const tx=db.transaction('data','readwrite');tx.objectStore('data').put(value,'syncRecovery');tx.oncomplete=resolve;tx.onabort=tx.onerror=()=>reject(new Error('Could not preserve recovery copies. Conflict not resolved.'));});}
   async function recoveryLoad(){const db=await database();return new Promise((resolve,reject)=>{const tx=db.transaction('data','readonly');const req=tx.objectStore('data').get('syncRecovery');req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error);});}
@@ -159,14 +187,15 @@ const Sync = (() => {
   function init(){
     el('syncRepo').value=read(repoKey)||'KLeadbutt/PC-Flip-Tracker-Data';el('syncRemember').checked=true;
     el('syncConnect').onclick=connect;el('syncDisconnect').onclick=disconnect;el('syncNow').onclick=run;
-    el('syncForget').onclick=()=>{forget(vaultKey);status('Saved encrypted credential removed from this device.');controls();};
+    el('syncTrust').checked=!!trusted();el('syncTrust').onchange=changeTrust;
+    el('syncForget').onclick=()=>{forget(trustKey);el('syncTrust').checked=false;forget(vaultKey);status('Saved encrypted credential removed from this device.');controls();};
     el('syncKeepLocal').onclick=()=>resolveConflict('local');el('syncUseCloud').onclick=()=>resolveConflict('cloud');
     el('syncExportLocal').onclick=()=>{if(conflict)download(conflict.local,'pc-flip-conflict-local.json');};
     el('syncExportCloud').onclick=()=>{if(conflict)download(conflict.cloud.data,'pc-flip-conflict-cloud.json');};
     el('syncRecovery').onclick=()=>{if(lastRecovery)download(lastRecovery,'pc-flip-recovery-copies.json');};
     recoveryLoad().then(r=>{lastRecovery=r;controls();}).catch(()=>{});
     window.addEventListener('tracker-data-changed',()=>schedule());window.addEventListener('online',()=>schedule(0));window.addEventListener('focus',()=>schedule(1000));document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')schedule(1000);});
-    setInterval(()=>{if(session&&document.visibilityState==='visible')run();},60000);controls();
+    setInterval(()=>{if(session&&document.visibilityState==='visible')run();},60000);controls();autoUnlock();
   }
   return {init};
 })();

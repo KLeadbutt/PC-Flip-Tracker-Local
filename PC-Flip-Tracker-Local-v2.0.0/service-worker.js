@@ -1,4 +1,4 @@
-const CACHE_NAME='pc-flip-local-v2.1.0';
+const CACHE_NAME='pc-flip-local-v2.1.1';
 const APP_SHELL=['./','./index.html','./styles.css','./app.js','./local-db.js','./sync.js','./manifest.json','./icon-192.png','./icon-512.png'];
 self.addEventListener('install',e=>e.waitUntil(caches.open(CACHE_NAME).then(c=>c.addAll(APP_SHELL.map(path=>new Request(path,{cache:'reload'}))))));
 self.addEventListener('activate',e=>e.waitUntil((async()=>{for(const k of await caches.keys())if(k.startsWith('pc-flip-local-')&&k!==CACHE_NAME)await caches.delete(k);await self.clients.claim();})()));

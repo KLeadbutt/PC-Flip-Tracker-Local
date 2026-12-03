@@ -1,5 +1,5 @@
 
-const APP_VERSION = "2.1.0-local";
+const APP_VERSION = "2.1.1-local";
 
 let state = {
   inventory: [],
