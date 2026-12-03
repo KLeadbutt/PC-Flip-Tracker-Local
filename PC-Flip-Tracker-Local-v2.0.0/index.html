@@ -124,8 +124,17 @@
             <button id="exportBtn" class="primary">Export Backup</button>
             <button id="importBtn">Restore Backup</button>
             <input id="backupFile" type="file" accept=".json,application/json" hidden />
-            <p id="backupStatus" class="muted"></p>
+            <p id="backupStatus" class="muted" role="status"></p>
+            <p id="lastBackup" class="muted">Last export: not recorded yet</p>
             <button id="refreshBtn">Refresh Data</button>
+          </div>
+          <div class="card">
+            <h2>App updates</h2>
+            <p class="muted">Updates download automatically when online. Close all app windows and reopen to activate, or apply here after saving your work.</p>
+            <button id="checkUpdateBtn">Check for Updates</button>
+            <button id="applyUpdateBtn" class="primary" hidden>Apply Update</button>
+            <p id="updateStatus" class="muted" role="status"></p>
+            <details><summary>Changelog</summary><h3>v2.0.1</h3><ul><li>Correct local dates for new inventory and builds.</li><li>Quiet update controls and status in Settings.</li><li>Last backup export timestamp.</li></ul><h3>v2.0.0</h3><p>Initial offline Local Edition with inventory, builds, notes and backups.</p></details>
           </div>
           <div class="card">
             <h2>Install on iPhone</h2>

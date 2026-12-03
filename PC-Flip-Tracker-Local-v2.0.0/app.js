@@ -1,5 +1,5 @@
 
-const APP_VERSION = "2.0.0-local";
+const APP_VERSION = "2.0.1-local";
 
 let state = {
   inventory: [],
@@ -18,7 +18,7 @@ const money = (value) => {
   const n = Number(value || 0);
   return n.toLocaleString(undefined, { style: "currency", currency: "USD" });
 };
-const today = () => new Date().toISOString().slice(0,10);
+const today = () => { const d = new Date(); return [d.getFullYear(), String(d.getMonth()+1).padStart(2,"0"), String(d.getDate()).padStart(2,"0")].join("-"); };
 const nowISO = () => new Date().toISOString();
 const qtyOf = (part) => Math.max(1, parseInt(part?.quantity ?? 1, 10) || 1);
 const lineCost = (part) => Number(part?.price || 0) * qtyOf(part);
@@ -30,32 +30,67 @@ async function init(){
   $("mainView").classList.remove("hidden");
   $("mobileVersion").textContent = `Mobile app version: v${APP_VERSION}`;
   showPage("dashboardPage");
+  showLastBackup();
   registerServiceWorker();
   navigator.storage?.persist?.().catch(()=>{});
 }
 
+let swRegistration;
+let applyingUpdate = false;
+function updateStatus(message){
+  $("updateStatus").textContent = message;
+  $("applyUpdateBtn").hidden = !swRegistration?.waiting;
+}
+function showLastBackup(){
+  try {
+    const stamp = localStorage.getItem("pc-flip-last-backup-export");
+    $("lastBackup").textContent = stamp ? "Last export initiated: " + new Date(stamp).toLocaleString() : "Last export: not recorded yet";
+  } catch { $("lastBackup").textContent = "Last export: unavailable"; }
+}
+function recordBackup(){
+  try { localStorage.setItem("pc-flip-last-backup-export", nowISO()); } catch {}
+  showLastBackup();
+}
+async function applyUpdate(){
+  if(!swRegistration?.waiting) return;
+  try {
+    await saveCurrentNoteNow();
+    applyingUpdate = true;
+    updateStatus("Applying update…");
+    swRegistration.waiting.postMessage({type:"SKIP_WAITING"});
+  } catch { applyingUpdate = false; updateStatus("Could not apply update. Try again after saving your work."); }
+}
 function registerServiceWorker(){
-  if (!("serviceWorker" in navigator)) return;
-
-  let refreshing = false;
+  if (!("serviceWorker" in navigator)) { updateStatus("Updates unavailable in this browser."); return; }
   navigator.serviceWorker.addEventListener("controllerchange", () => {
-    if (refreshing) return;
-    refreshing = true;
-    window.location.reload();
+    if (applyingUpdate) { applyingUpdate = false; window.location.reload(); }
   });
-
-  navigator.serviceWorker.register("./service-worker.js").then(reg => {
-    if (reg.waiting) reg.waiting.postMessage({ type: "SKIP_WAITING" });
-    reg.addEventListener("updatefound", () => {
-      const worker = reg.installing;
+  navigator.serviceWorker.register("./service-worker.js", {updateViaCache:"none"}).then(reg => {
+    swRegistration = reg;
+    if(reg.waiting) updateStatus("Update ready. Apply it here, or close all app windows and reopen.");
+    const watch = worker => {
       if (!worker) return;
       worker.addEventListener("statechange", () => {
-        if (worker.state === "installed" && navigator.serviceWorker.controller) {
-          worker.postMessage({ type: "SKIP_WAITING" });
-        }
+        if(worker.state === "installed" && navigator.serviceWorker.controller) updateStatus("Update ready. Apply it here, or close all app windows and reopen.");
+        if(worker.state === "redundant") updateStatus("Update could not be installed. Try again online.");
       });
-    });
-  }).catch(() => {});
+    };
+    watch(reg.installing);
+    reg.addEventListener("updatefound", () => watch(reg.installing));
+  }).catch(() => updateStatus("Update service unavailable. Try again online."));
+}
+async function checkForUpdates(){
+  if(!swRegistration) { updateStatus("Update service not ready. Reopen the app online."); return; }
+  if(!navigator.onLine) { updateStatus("You are offline. Try again when connected."); return; }
+  $("checkUpdateBtn").disabled = true;
+  try {
+    updateStatus("Checking for updates…");
+    await swRegistration.update();
+    if(swRegistration.waiting) updateStatus("Update ready. Apply it here, or close all app windows and reopen.");
+    else if(swRegistration.installing) updateStatus("Downloading update…");
+    else updateStatus("No new update detected.");
+  } catch { updateStatus("Could not check for updates. Try again online."); }
+  finally { $("checkUpdateBtn").disabled = false; }
 }
 
 function bindUI(){
@@ -83,6 +118,8 @@ function bindUI(){
   $("noteTitle").addEventListener("input", scheduleNoteSave);
   $("noteBody").addEventListener("input", scheduleNoteSave);
 
+  $("checkUpdateBtn").addEventListener("click", checkForUpdates);
+  $("applyUpdateBtn").addEventListener("click", applyUpdate);
   $("refreshBtn").addEventListener("click", loadAll);
   $("exportBtn").addEventListener("click", exportBackup);
   $("importBtn").addEventListener("click", () => $("backupFile").click());
@@ -652,7 +689,7 @@ function escapeHtml(v){
 }
 
 async function exportBackup(){
-  try {await saveCurrentNoteNow();const d=await transact(d=>d);const blob=new Blob([JSON.stringify(d,null,2)],{type:'application/json'});const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download=`pc-flip-backup-${today()}.json`;a.click();setTimeout(()=>URL.revokeObjectURL(url),30000);$("backupStatus").textContent='Backup exported. Save it in Files or iCloud Drive.';}catch(e){alert(e.message);}
+  try {await saveCurrentNoteNow();const d=await transact(d=>d);const blob=new Blob([JSON.stringify(d,null,2)],{type:'application/json'});const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download=`pc-flip-backup-${today()}.json`;a.click();recordBackup();setTimeout(()=>URL.revokeObjectURL(url),30000);$("backupStatus").textContent='Backup exported. Save it in Files or iCloud Drive.';}catch(e){alert(e.message);}
 }
 async function importBackup(event){
   const f=event.target.files[0];event.target.value='';if(!f)return;
