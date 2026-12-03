@@ -17,7 +17,7 @@ async function transact(fn,write=false){
     const store=tx.objectStore('data');
     const request=store.get('tracker'); let output, failure;
     request.onsuccess=()=>{try{const data=request.result||emptyData(); output=fn(data); if(write)store.put(data,'tracker');}catch(e){failure=e;tx.abort();}};
-    tx.oncomplete=()=>resolve(output);
+    tx.oncomplete=()=>{resolve(output);if(write)window.dispatchEvent(new Event("tracker-data-changed"));};
     tx.onabort=tx.onerror=()=>reject(failure||tx.error||new Error('Storage transaction failed'));
   });
 }

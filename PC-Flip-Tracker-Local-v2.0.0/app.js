@@ -1,5 +1,5 @@
 
-const APP_VERSION = "2.0.4-local";
+const APP_VERSION = "2.1.0-local";
 
 let state = {
   inventory: [],
@@ -31,6 +31,7 @@ async function init(){
   $("mobileVersion").textContent = `Mobile app version: v${APP_VERSION}`;
   showPage("dashboardPage");
   showLastBackup();
+  Sync.init();
   registerServiceWorker();
   navigator.storage?.persist?.().catch(()=>{});
 }
@@ -755,6 +756,8 @@ async function saveCurrentNoteNow(){
     modified_date: nowISO()
   };
   const noteId=state.selectedNoteId;
+  const previous=state.notes.find(n=>Number(n.id)===Number(noteId));
+  if(previous && previous.title===payload.title && previous.body===payload.body){$("noteSaveStatus").textContent="Saved";return;}
   const { error } = await local.from("notes").update(payload).eq("id", noteId);
   if(error){ $("noteSaveStatus").textContent = "Save failed"; return; }
   const note = state.notes.find(n => Number(n.id)===Number(noteId));

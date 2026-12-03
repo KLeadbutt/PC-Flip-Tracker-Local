@@ -1,0 +1,172 @@
+'use strict';
+// Personal single-file synchronization. No credentials or records are embedded in the app.
+const SyncCore = (() => {
+  const enc = new TextEncoder(), dec = new TextDecoder();
+  const iterations = 600000;
+  const canonical = value => JSON.stringify(value, (_, v) => v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.keys(v).sort().map(k=>[k,v[k]])) : v);
+  const b64 = bytes => { let s=''; for(let i=0;i<bytes.length;i+=8192)s+=String.fromCharCode(...bytes.subarray(i,i+8192)); return btoa(s); };
+  const unb64 = s => Uint8Array.from(atob(s),c=>c.charCodeAt(0));
+  const snapshot = d => ({schema:d.schema,inventory:d.inventory,builds:d.builds,build_parts:d.build_parts,notes:d.notes,nextId:d.nextId});
+  const hash = async d => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',enc.encode(canonical(snapshot(d))))),n=>n.toString(16).padStart(2,'0')).join('');
+  async function key(pass,salt,usage){
+    const material=await crypto.subtle.importKey('raw',enc.encode(pass),'PBKDF2',false,['deriveKey']);
+    return crypto.subtle.deriveKey({name:'PBKDF2',hash:'SHA-256',salt,iterations},material,{name:'AES-GCM',length:256},false,[usage]);
+  }
+  async function seal(value,pass,purpose){
+    const salt=crypto.getRandomValues(new Uint8Array(16)), iv=crypto.getRandomValues(new Uint8Array(12));
+    const ciphertext=await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:enc.encode('pc-flip-v1:'+purpose)},await key(pass,salt,'encrypt'),enc.encode(JSON.stringify(value)));
+    return {format:1,kdf:'PBKDF2-SHA256',iterations,cipher:'AES-256-GCM',purpose,salt:b64(salt),iv:b64(iv),ciphertext:b64(new Uint8Array(ciphertext))};
+  }
+  async function unseal(blob,pass,purpose){
+    if(!blob || blob.format!==1 || blob.kdf!=='PBKDF2-SHA256'||blob.iterations!==iterations||blob.cipher!=='AES-256-GCM'||blob.purpose!==purpose||typeof blob.ciphertext!=='string')throw new Error('Unsupported encrypted file. Nothing was changed.');
+    const salt=unb64(blob.salt),iv=unb64(blob.iv);if(salt.length!==16||iv.length!==12)throw new Error('Invalid encrypted file.');
+    try {return JSON.parse(dec.decode(await crypto.subtle.decrypt({name:'AES-GCM',iv,additionalData:enc.encode('pc-flip-v1:'+purpose)},await key(pass,salt,'decrypt'),unb64(blob.ciphertext))));}
+    catch{throw new Error('Could not decrypt. Check the sync passphrase. Nothing was changed.');}
+  }
+  const empty = d => d.nextId===1 && ['inventory','builds','build_parts','notes'].every(k=>d[k].length===0);
+  function decision({local,remote,base,isEmpty}){
+    if(remote===null) return base?'missing':'push';
+    if(local===remote)return 'equal';
+    if(base){if(local===base)return 'pull';if(remote===base)return 'push';return 'conflict';}
+    return isEmpty?'pull':'conflict';
+  }
+  return {canonical,b64,unb64,snapshot,hash,seal,unseal,empty,decision};
+})();
+
+const Sync = (() => {
+  const vaultKey='pc-flip-sync-vault-v1', repoKey='pc-flip-sync-repo-v1';
+  let session=null, busy=false, timer, conflict=null, lastRecovery=null;
+  const el=id=>document.getElementById(id);
+  function read(key){try{return localStorage.getItem(key);}catch{return null;}}
+  function store(key,val){try{localStorage.setItem(key,val);return true;}catch{return false;}}
+  function forget(key){try{localStorage.removeItem(key);}catch{}}
+  const metaKey=s=>'pc-flip-sync-base-v1:'+s.repo.toLowerCase()+':'+s.branch;
+  function meta(s){try{return JSON.parse(read(metaKey(s))||'null');}catch{return null;}}
+  function stamp(s,hash){if(!store(metaKey(s),JSON.stringify({hash,time:new Date().toISOString()})))throw new Error('Could not save sync history. No automatic overwrite will occur.');}
+  function status(msg){el('syncStatus').textContent=msg;}
+  function controls(){
+    el('syncConnect').disabled=busy||!!session;
+    el('syncDisconnect').disabled=busy||!session;
+    el('syncNow').disabled=busy||!session;
+    el('syncRepo').disabled=busy||!!session;
+    el('syncToken').disabled=busy||!!session;
+    el('syncPass').disabled=busy||!!session;
+    el('syncRemember').disabled=busy||!!session;
+    el('syncForget').disabled=busy||!!session||!read(vaultKey);
+    el('syncResolve').hidden=!conflict;
+    for(const id of ['syncKeepLocal','syncUseCloud','syncExportLocal','syncExportCloud'])el(id).disabled=busy||!conflict;
+    el('syncRecovery').hidden=!lastRecovery;
+    el('syncState').textContent=session?'Unlocked for this session':read(vaultKey)?'Locked — enter sync passphrase':'Not connected';
+    const m=session?.branch?meta(session):null;
+    el('syncLast').textContent=m?.time?'Last synchronized: '+new Date(m.time).toLocaleString():'Last synchronized: not recorded for this session';
+  }
+  async function api(s,path,options={}){
+    const controller=new AbortController(), timeout=setTimeout(()=>controller.abort(),18000);
+    try{return await fetch('https://api.github.com/repos/'+s.repo.split('/').map(encodeURIComponent).join('/')+path,{method:options.method||'GET',headers:{Accept:'application/vnd.github+json',Authorization:'Bearer '+s.token,'X-GitHub-Api-Version':'2022-11-28',...(options.body?{'Content-Type':'application/json'}:{})},body:options.body?JSON.stringify(options.body):undefined,cache:'no-store',redirect:'error',signal:controller.signal});}
+    catch{throw new Error('GitHub is unreachable. Your data remains local.');}finally{clearTimeout(timeout);}
+  }
+  async function verify(s){
+    const r=await api(s,'');if(!r.ok)throw new Error('Cannot access repository. Check the name, token permissions and expiration ('+r.status+').');
+    const j=await r.json();if(j.private!==true||j.visibility!=='private'||String(j.full_name).toLowerCase()!==s.repo.toLowerCase())throw new Error('Sync requires the exact private data repository.');
+    if(!j.default_branch)throw new Error('Initialize the private repository with a README first.');
+    if(s.branch&&s.branch!==j.default_branch)throw new Error('The repository default branch changed. Reconnect to review the new branch.');
+    s.branch=j.default_branch;
+  }
+  const path='/contents/tracker.enc.json';
+  async function remote(s){
+    const r=await api(s,path+'?ref='+encodeURIComponent(s.branch));
+    if(r.status===404)return null;
+    if(!r.ok)throw new Error('Could not read cloud data ('+r.status+'). Check the token.');
+    const j=await r.json();if(j.type!=='file'||j.encoding!=='base64'||typeof j.sha!=='string'||typeof j.content!=='string')throw new Error('Unexpected cloud file. Nothing was changed.');
+    const envelope=JSON.parse(new TextDecoder().decode(SyncCore.unb64(j.content)));
+    const data=validateBackup(await SyncCore.unseal(envelope,s.pass,'tracker-data'));
+    return {data:SyncCore.snapshot(data),sha:j.sha,hash:await SyncCore.hash(data)};
+  }
+  async function push(s,d,previous){
+    validateBackup(d);
+    const encrypted=JSON.stringify(await SyncCore.seal(d,s.pass,'tracker-data'));
+    const bytes=new TextEncoder().encode(encrypted);if(bytes.length>900000)throw new Error('Encrypted snapshot is too large for this sync implementation. Export a local backup.');
+    const body={message:'Update encrypted tracker snapshot',content:SyncCore.b64(bytes),branch:s.branch,...(previous?{sha:previous.sha}:{})};
+    const r=await api(s,path,{method:'PUT',body});
+    if(r.status===409||r.status===422)throw new Error('Cloud changed during synchronization. Check again before continuing.');
+    if(!r.ok)throw new Error('Could not write cloud data ('+r.status+'). Check Contents: Read and write.');
+  }
+  function canPull(){return el('partFormPanel').classList.contains('hidden') && !el('notesPage').classList.contains('active') && !['Saving...','Save failed'].includes(el('noteSaveStatus').textContent);}
+  const current=()=>transact(d=>SyncCore.snapshot(d));
+  async function pull(data,expected){
+    if(!canPull())throw new Error('Cloud changes are ready. Finish editing the part or note, then sync again.');
+    const view=el('mainView');view.inert=true;
+    try{
+      await transact(d=>{if(!canPull()||SyncCore.canonical(SyncCore.snapshot(d))!==SyncCore.canonical(expected))throw new Error('Local data changed during sync. Try again.');Object.assign(d,data);},true);
+      state.selectedBuildId=null;state.selectedNoteId=null;state.selectedInventoryIds.clear();state.inventorySelectMode=false;
+      clearTimeout(state.saveTimer);el('noteTitle').value='';el('noteBody').value='';el('noteSaveStatus').textContent='Saved';
+      await loadAll();
+    }finally{view.inert=false;}
+  }
+  function schedule(delay=3000){clearTimeout(timer);if(session)timer=setTimeout(()=>run(),delay);}
+  async function exclusive(fn){
+    if(busy)return;busy=true;controls();
+    try{if(navigator.locks?.request)await navigator.locks.request('pc-flip-sync',{ifAvailable:true},async lock=>{if(lock)await fn();else status('Another app window is synchronizing. Try again shortly.');});else await fn();}
+    catch(e){status(e?.message||'Synchronization failed. Local data retained.');}
+    finally{busy=false;controls();}
+  }
+  async function perform(){
+    const s=session;if(!s)return;
+    if(!navigator.onLine){status('Offline — changes remain on this device.');return;}
+    if(document.visibilityState==='hidden')return;
+    if(!canPull()){status('Sync paused while editing a part or note.');return;}
+    status('Checking private repository…');await verify(s);
+    const local=await current();validateBackup(local);const lh=await SyncCore.hash(local);
+    const cloud=await remote(s),base=meta(s)?.hash||null;
+    const action=SyncCore.decision({local:lh,remote:cloud?.hash??null,base,isEmpty:SyncCore.empty(local)});
+    if(action==='missing'){conflict=null;status('Cloud snapshot is missing. Sync stopped to protect your data. Restore it from GitHub history or reconnect to a new private repository.');return;}
+    if(action==='conflict'){conflict={local,lh,cloud};status('Both copies differ. No data overwritten. Resolve the conflict below.');return;}
+    conflict=null;
+    if(action==='push'){if(SyncCore.canonical(await current())!==SyncCore.canonical(local))throw new Error('Local data changed during sync. Try again.');await push(s,local,cloud);stamp(s,lh);status('Local changes uploaded (encrypted).');}
+    else if(action==='pull'){await pull(cloud.data,local);stamp(s,cloud.hash);status('Cloud changes downloaded.');}
+    else{stamp(s,lh);status('Up to date.');}
+  }
+  const run=()=>{if(session&&!busy)return exclusive(perform);};
+  async function connect(){
+    await exclusive(async()=>{
+      const repo=el('syncRepo').value.trim();const pass=el('syncPass').value;let token=el('syncToken').value.trim();
+      if(!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo)||repo.split('/').some(x=>x==='.'||x==='..'))throw new Error('Enter owner/repository.');
+      if(repo.toLowerCase()==='kleadbutt/pc-flip-tracker-local')throw new Error('Use a separate private data repository, not the application repository.');
+      if(pass.length<16)throw new Error('Use a unique sync passphrase of at least 16 characters.');
+      if(!token){const saved=read(vaultKey);if(!saved)throw new Error('Enter a fine-grained GitHub token.');const v=await SyncCore.unseal(JSON.parse(saved),pass,'credential-vault');if(v.repo.toLowerCase()!==repo.toLowerCase())throw new Error('Saved credential is for another repository. Enter its token.');token=v.token;}
+      if(!token.startsWith('github_pat_'))throw new Error('Use a fine-grained GitHub personal access token.');
+      const candidate={repo,token,pass,branch:null};await verify(candidate);
+      if(el('syncRemember').checked){const vault=await SyncCore.seal({repo,token},pass,'credential-vault');if(!store(vaultKey,JSON.stringify(vault)))throw new Error('Could not store the encrypted credential. Uncheck Remember token and try again.');}else forget(vaultKey);
+      store(repoKey,repo);session=candidate;el('syncToken').value='';el('syncPass').value='';await perform();
+    });
+  }
+  function disconnect(){if(busy)return;session=null;conflict=null;clearTimeout(timer);el('syncToken').value='';el('syncPass').value='';status('Locked. Local inventory is still available.');controls();}
+  function download(data,name){const a=document.createElement('a');const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),30000);}
+  async function recoveryStore(value){const db=await database();return new Promise((resolve,reject)=>{const tx=db.transaction('data','readwrite');tx.objectStore('data').put(value,'syncRecovery');tx.oncomplete=resolve;tx.onabort=tx.onerror=()=>reject(new Error('Could not preserve recovery copies. Conflict not resolved.'));});}
+  async function recoveryLoad(){const db=await database();return new Promise((resolve,reject)=>{const tx=db.transaction('data','readonly');const req=tx.objectStore('data').get('syncRecovery');req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error);});}
+  async function resolveConflict(choice){
+    if(!conflict||!session)return;
+    if(!confirm(choice==='local'?'Keep this device’s copy as the shared version? Both current copies will be saved locally for recovery.':'Replace this device’s records with the cloud copy? Both current copies will be saved locally for recovery.'))return;
+    await exclusive(async()=>{
+      const s=session,c=conflict;await verify(s);const d=await current(),cloud=await remote(s);
+      if(!cloud||cloud.sha!==c.cloud.sha||await SyncCore.hash(d)!==c.lh)throw new Error('A copy changed. Check for updates to the data again before resolving.');
+      const copies={saved_at:new Date().toISOString(),local:d,cloud:cloud.data};await recoveryStore(copies);lastRecovery=copies;
+      if(choice==='local'){if(SyncCore.canonical(await current())!==SyncCore.canonical(d))throw new Error('Local data changed. Try again.');await push(s,d,cloud);stamp(s,c.lh);}
+      else{await pull(cloud.data,d);stamp(s,cloud.hash);}
+      conflict=null;status('Conflict resolved. Both prior copies are available under Recovery.');
+    });
+  }
+  function init(){
+    el('syncRepo').value=read(repoKey)||'KLeadbutt/PC-Flip-Tracker-Data';el('syncRemember').checked=true;
+    el('syncConnect').onclick=connect;el('syncDisconnect').onclick=disconnect;el('syncNow').onclick=run;
+    el('syncForget').onclick=()=>{forget(vaultKey);status('Saved encrypted credential removed from this device.');controls();};
+    el('syncKeepLocal').onclick=()=>resolveConflict('local');el('syncUseCloud').onclick=()=>resolveConflict('cloud');
+    el('syncExportLocal').onclick=()=>{if(conflict)download(conflict.local,'pc-flip-conflict-local.json');};
+    el('syncExportCloud').onclick=()=>{if(conflict)download(conflict.cloud.data,'pc-flip-conflict-cloud.json');};
+    el('syncRecovery').onclick=()=>{if(lastRecovery)download(lastRecovery,'pc-flip-recovery-copies.json');};
+    recoveryLoad().then(r=>{lastRecovery=r;controls();}).catch(()=>{});
+    window.addEventListener('tracker-data-changed',()=>schedule());window.addEventListener('online',()=>schedule(0));window.addEventListener('focus',()=>schedule(1000));document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')schedule(1000);});
+    setInterval(()=>{if(session&&document.visibilityState==='visible')run();},60000);controls();
+  }
+  return {init};
+})();

@@ -129,6 +129,22 @@
         </section>
 
         <section id="settingsPage" class="page">
+          <div class="card sync-card">
+            <h2>Private cloud sync</h2>
+            <p id="syncState" class="muted"></p><p id="syncLast" class="muted"></p>
+            <details><summary>Manage GitHub connection</summary>
+              <p class="muted">Use a separate private repository and fine-grained token limited to it. Sync runs while unlocked and the app is open. Your passphrase is never saved; keep it in a password manager.</p>
+              <label>Private repository<input id="syncRepo" autocomplete="off" autocapitalize="none" spellcheck="false" /></label>
+              <label>Fine-grained token (leave blank to unlock saved token)<input id="syncToken" type="password" autocomplete="off" /></label>
+              <label>Sync passphrase (same on both devices)<input id="syncPass" type="password" autocomplete="current-password" /></label>
+              <label class="sync-check"><input id="syncRemember" type="checkbox" /> Remember token encrypted with passphrase</label>
+              <div class="toolbar-row"><button id="syncConnect" class="primary">Connect / Unlock</button><button id="syncDisconnect">Lock</button><button id="syncForget">Forget saved token</button></div>
+            </details>
+            <button id="syncNow" class="primary">Sync Now</button>
+            <p id="syncStatus" class="muted" role="status"></p>
+            <div id="syncResolve" hidden><h3>Sync conflict</h3><p>Both copies are preserved. Export them before choosing which version to keep. Changes are not merged automatically.</p><div class="toolbar-row"><button id="syncExportLocal">Export device copy</button><button id="syncExportCloud">Export cloud copy</button><button id="syncKeepLocal">Keep device copy</button><button id="syncUseCloud">Use cloud copy</button></div></div>
+            <button id="syncRecovery" hidden>Export last conflict recovery copies</button>
+          </div>
           <div class="card">
             <h2>Local data &amp; backups</h2>
             <p class="muted">Data lives on this device. Export regular backups; deleting the app or clearing website data may erase records.</p>
@@ -145,7 +161,7 @@
             <button id="checkUpdateBtn">Check for Updates</button>
             <button id="applyUpdateBtn" class="primary" hidden>Apply Update</button>
             <p id="updateStatus" class="muted" role="status"></p>
-            <details><summary>Changelog</summary><h3>v2.0.4</h3><ul><li>Collapsible inventory filters by component, brand, status, source and recorded specifications.</li><li>Inventory sorting and matching result count.</li></ul><h3>v2.0.3</h3><ul><li>Compact inventory search with a collapsible add/edit form.</li><li>Brand, model and category-specific specifications.</li><li>Existing parts and pending purchases remain compatible.</li></ul><h3>v2.0.2</h3><ul><li>Track future purchases in Parts.</li><li>Mark pending parts Bought or Not Bought; adjust actual purchase price.</li><li>Pending purchases excluded from spending, stock and builds.</li></ul><h3>v2.0.1</h3><ul><li>Correct local dates for new inventory and builds.</li><li>Quiet update controls and status in Settings.</li><li>Last backup export timestamp.</li></ul><h3>v2.0.0</h3><p>Initial offline Local Edition with inventory, builds, notes and backups.</p></details>
+            <details><summary>Changelog</summary><h3>v2.1.0</h3><ul><li>Optional encrypted private GitHub synchronization, conflict protection and desktop layout.</li></ul><h3>v2.0.4</h3><ul><li>Collapsible inventory filters by component, brand, status, source and recorded specifications.</li><li>Inventory sorting and matching result count.</li></ul><h3>v2.0.3</h3><ul><li>Compact inventory search with a collapsible add/edit form.</li><li>Brand, model and category-specific specifications.</li><li>Existing parts and pending purchases remain compatible.</li></ul><h3>v2.0.2</h3><ul><li>Track future purchases in Parts.</li><li>Mark pending parts Bought or Not Bought; adjust actual purchase price.</li><li>Pending purchases excluded from spending, stock and builds.</li></ul><h3>v2.0.1</h3><ul><li>Correct local dates for new inventory and builds.</li><li>Quiet update controls and status in Settings.</li><li>Last backup export timestamp.</li></ul><h3>v2.0.0</h3><p>Initial offline Local Edition with inventory, builds, notes and backups.</p></details>
           </div>
           <div class="card">
             <h2>Install on iPhone</h2>
@@ -166,6 +182,7 @@
   </div>
 
   <script src="local-db.js"></script>
+  <script src="sync.js"></script>
   <script src="app.js"></script>
 </body>
 </html>
