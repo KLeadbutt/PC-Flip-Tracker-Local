@@ -41,30 +41,29 @@
         </section>
 
         <section id="inventoryPage" class="page">
-          <div class="card compact">
-            <h2>Add Part</h2>
-            <div class="form-grid">
-              <select id="partCategory">
+          <div class="card compact inventory-tools">
+            <div class="inventory-search-row"><input id="inventorySearch" placeholder="Search inventory..." aria-label="Search inventory" /><button id="openPartForm" class="primary add-part-toggle" aria-label="Add part" aria-expanded="false" aria-controls="partFormPanel">+</button></div>
+            <div class="inventory-filter-row"><select id="inventoryStatusFilter" aria-label="Filter inventory status"><option>All</option><option>In Stock</option><option>Pending</option><option>Used</option></select><button id="inventorySelectBtn">Select</button></div>
+          </div>
+          <div id="partFormPanel" class="card hidden">
+            <div class="part-form-heading"><h2 id="partFormTitle">Add Part</h2><button id="cancelPartForm" aria-label="Close part form">Cancel</button></div>
+            <form id="partForm" class="part-form-grid">
+              <label class="wide">Category<select id="partCategory">
                 <option>CPU</option><option>GPU</option><option>Motherboard</option><option>RAM</option>
                 <option>Storage</option><option>PSU</option><option>Case</option><option>Cooler</option>
                 <option>Fans</option><option>Cables</option><option>Full PC</option><option selected>Other</option>
-              </select>
-              <input id="partName" placeholder="Part name" />
-              <input id="partPrice" inputmode="decimal" placeholder="Price" />
-              <input id="partQty" inputmode="numeric" pattern="[0-9]*" placeholder="Qty" value="1" />
-              <input id="partSource" placeholder="Source" />
-              <label style="display:flex;align-items:center;gap:8px;grid-column:1/-1"><input id="partPending" type="checkbox" style="width:auto;min-width:0;accent-color:#00a6ff" /> Future purchase (pending)</label>
-              <button id="addPartBtn" class="primary">Add</button>
-            </div>
-          </div>
-          <div class="card compact">
-            <div class="toolbar-row">
-              <input id="inventorySearch" placeholder="Search inventory..." />
-              <select id="inventoryStatusFilter">
-                <option>All</option><option>In Stock</option><option>Pending</option><option>Used</option>
-              </select>
-              <button id="inventorySelectBtn">Select</button>
-            </div>
+              </select></label>
+              <label>Brand (optional)<input id="partBrand" placeholder="e.g. ASUS" /></label>
+              <label id="partModelLabel">Model<input id="partModel" placeholder="Model or part description" required /></label>
+              <div id="partSpecs" class="part-specs wide"></div>
+              <label class="wide">Additional details (optional)<input id="partDetails" placeholder="Variant, color, condition, etc." /></label>
+              <label>Price per unit ($)<input id="partPrice" inputmode="decimal" placeholder="0.00" /></label>
+              <label>Quantity<input id="partQty" inputmode="numeric" pattern="[0-9]*" value="1" /></label>
+              <label class="wide">Source (optional)<input id="partSource" placeholder="Marketplace, store, seller..." /></label>
+              <label class="pending-check wide"><input id="partPending" type="checkbox" /> Future purchase (pending)</label>
+              <p id="partFormError" class="wide part-form-error" role="status"></p>
+              <button id="addPartBtn" type="submit" class="primary wide">Add Part</button>
+            </form>
           </div>
           <div id="inventorySelectionBar" class="selection-bar hidden">
             <span id="inventorySelectionCount">0 selected</span>
@@ -135,7 +134,7 @@
             <button id="checkUpdateBtn">Check for Updates</button>
             <button id="applyUpdateBtn" class="primary" hidden>Apply Update</button>
             <p id="updateStatus" class="muted" role="status"></p>
-            <details><summary>Changelog</summary><h3>v2.0.2</h3><ul><li>Track future purchases in Parts.</li><li>Mark pending parts Bought or Not Bought; adjust actual purchase price.</li><li>Pending purchases excluded from spending, stock and builds.</li></ul><h3>v2.0.1</h3><ul><li>Correct local dates for new inventory and builds.</li><li>Quiet update controls and status in Settings.</li><li>Last backup export timestamp.</li></ul><h3>v2.0.0</h3><p>Initial offline Local Edition with inventory, builds, notes and backups.</p></details>
+            <details><summary>Changelog</summary><h3>v2.0.3</h3><ul><li>Compact inventory search with a collapsible add/edit form.</li><li>Brand, model and category-specific specifications.</li><li>Existing parts and pending purchases remain compatible.</li></ul><h3>v2.0.2</h3><ul><li>Track future purchases in Parts.</li><li>Mark pending parts Bought or Not Bought; adjust actual purchase price.</li><li>Pending purchases excluded from spending, stock and builds.</li></ul><h3>v2.0.1</h3><ul><li>Correct local dates for new inventory and builds.</li><li>Quiet update controls and status in Settings.</li><li>Last backup export timestamp.</li></ul><h3>v2.0.0</h3><p>Initial offline Local Edition with inventory, builds, notes and backups.</p></details>
           </div>
           <div class="card">
             <h2>Install on iPhone</h2>

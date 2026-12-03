@@ -1,5 +1,5 @@
 
-const APP_VERSION = "2.0.2-local";
+const APP_VERSION = "2.0.3-local";
 
 let state = {
   inventory: [],
@@ -98,8 +98,11 @@ function bindUI(){
     btn.addEventListener("click", () => showPage(btn.dataset.page));
   });
 
-  $("addPartBtn").addEventListener("click", addPart);
-  $("partPending").addEventListener("change", () => { $("addPartBtn").textContent = $("partPending").checked ? "Add Pending Purchase" : "Add"; });
+  $("partForm").addEventListener("submit", e => { e.preventDefault(); addPart(); });
+  $("openPartForm").addEventListener("click", () => $("partFormPanel").classList.contains("hidden") ? openPartForm() : closePartForm());
+  $("cancelPartForm").addEventListener("click", closePartForm);
+  $("partCategory").addEventListener("change", () => renderPartSpecs({}));
+  $("partPending").addEventListener("change", updatePartFormButton);
   $("inventorySearch").addEventListener("input", renderInventory);
   $("inventoryStatusFilter").addEventListener("change", renderInventory);
   $("inventorySelectBtn").addEventListener("click", toggleInventorySelectMode);
@@ -176,30 +179,78 @@ function updateProfitAndDashboard(){
   $("recentActivity").innerHTML = recent || `<p class="muted">No parts yet.</p>`;
 }
 
+const PART_SPECS = {
+  CPU: [["socket","Socket","AM4 / AM5 / LGA1700"]],
+  GPU: [["vram","VRAM","8 GB / 16 GB"],["variant","Variant","FTW3 / TUF OC"]],
+  Motherboard: [["socket","Socket","AM5"],["chipset","Chipset","B650 / B850"],["formFactor","Form factor","ATX / mATX"]],
+  RAM: [["memoryType","Memory type","DDR4 / DDR5"],["capacity","Kit capacity","32 GB (2x16 GB)"],["speed","Speed","6000 MT/s"],["latency","CAS latency","CL30"]],
+  Storage: [["capacity","Capacity","1 TB"],["interface","Interface / type","NVMe / SATA / HDD"]],
+  PSU: [["wattage","Wattage","750 W"],["efficiency","Efficiency","80+ Gold"],["modularity","Modularity","Fully modular"]],
+  Case: [["formFactor","Form factor","ATX / mATX"]],
+  Cooler: [["coolerType","Type","Air / AIO"],["size","Size","360 mm"]],
+  Fans: [["size","Size","120 mm"],["fanType","Type","PWM / RGB"]],
+  Cables: [["connector","Connector / type","PCIe / SATA"]],
+  "Full PC": [["cpu","CPU","Ryzen 5 5600X"],["gpu","GPU","RTX 3070"],["memory","RAM","32 GB"],["storage","Storage","1 TB"]]
+};
+let editingPartId = null;
+function renderPartSpecs(values={}){
+  const fields=PART_SPECS[$("partCategory").value] || [];
+  $("partSpecs").innerHTML=fields.map(([key,label,placeholder])=>`<label>${label} (optional)<input data-spec="${key}" placeholder="${escapeHtml(placeholder)}" value="${escapeHtml(values[key]||"")}" /></label>`).join("");
+}
+function updatePartFormButton(){ $("addPartBtn").textContent=editingPartId!==null ? "Save Changes" : $("partPending").checked ? "Add Pending Purchase" : "Add Part"; }
+function openPartForm(part=null){
+  editingPartId=part?.id ?? null;
+  const category=part?.category || "Other";
+  const select=$("partCategory");
+  if(!Array.from(select.options).some(o=>o.value===category)) select.add(new Option(category,category));
+  select.value=category;
+  $("partBrand").value=part?.brand || "";
+  $("partModel").value=part?.model ?? part?.name ?? "";
+  $("partDetails").value=part?.details || "";
+  $("partPrice").value=part?.price ?? "";
+  $("partQty").value=part?.quantity ?? 1;
+  $("partQty").disabled=part?.status==="Used";
+  $("partSource").value=part?.source || "";
+  $("partPending").checked=part?.status==="Pending";
+  $("partPending").disabled=!!part;
+  renderPartSpecs(part?.specs || {});
+  $("partFormTitle").textContent=part ? "Edit Part" : "Add Part";
+  $("partFormError").textContent="";
+  updatePartFormButton();
+  $("partFormPanel").classList.remove("hidden");
+  $("openPartForm").setAttribute("aria-expanded","true");
+  $("openPartForm").textContent="−";
+  $("partFormPanel").scrollIntoView({block:"nearest"});
+}
+function closePartForm(){
+  editingPartId=null;
+  $("partFormPanel").classList.add("hidden");
+  $("openPartForm").setAttribute("aria-expanded","false");
+  $("openPartForm").textContent="+";
+}
+function composePartName(brand,model,specs,details){
+  const identity=brand && !model.toLowerCase().startsWith(brand.toLowerCase()+" ") && model.toLowerCase()!==brand.toLowerCase() ? brand+" "+model : model;
+  return [identity,...Object.values(specs),details].filter(Boolean).join(" • ");
+}
 async function addPart(){
-  const name = $("partName").value.trim();
-  if(!name) return alert("Part name is required.");
-  const price = Number(String($("partPrice").value).replace(/[$,]/g,""));
-  if(!Number.isFinite(price)||price<0)return alert("Enter a valid price.");
-  const quantity = parseQty($("partQty")?.value || "1");
-  const payload = {
-    category: $("partCategory").value,
-    name,
-    price,
-    quantity,
-    source: $("partSource").value.trim(),
-    acquired_date: $("partPending").checked ? "" : today(),
-    status: $("partPending").checked ? "Pending" : "In Stock"
-  };
-  const { error } = await local.from("inventory").insert(payload);
-  if(error) return alert(error.message);
-  $("partName").value = "";
-  $("partPrice").value = "";
-  if($("partQty")) $("partQty").value = "1";
-  $("partSource").value = "";
-  $("partPending").checked = false;
-  $("addPartBtn").textContent = "Add";
-  await loadAll();
+  const error=$("partFormError");error.textContent="";
+  const btn=$("addPartBtn"); if(btn.disabled)return;
+  try {
+    const brand=$("partBrand").value.trim(), model=$("partModel").value.trim(), details=$("partDetails").value.trim();
+    if(!model)throw new Error("Enter a model or part description.");
+    const specs=Object.fromEntries(Array.from($("partSpecs").querySelectorAll("[data-spec]")).map(el=>[el.dataset.spec,el.value.trim()]).filter(([,v])=>v));
+    const price=Number(String($("partPrice").value).replace(/[$,]/g,""));
+    if(!Number.isFinite(price)||price<0)throw new Error("Enter a valid price.");
+    const quantity=parseQty($("partQty").value||"1");
+    const payload={category:$("partCategory").value,name:composePartName(brand,model,specs,details),brand,model,specs,details,price,quantity,source:$("partSource").value.trim()};
+    const id=editingPartId,pending=$("partPending").checked;
+    btn.disabled=true;
+    await transact(d=>{
+      if(id===null)insertRow(d,"inventory",{...payload,acquired_date:pending?"":today(),status:pending?"Pending":"In Stock"});
+      else {const p=d.inventory.find(p=>p.id===id);if(!p)throw new Error("Part no longer exists.");if(p.status==="Used")payload.quantity=p.quantity;Object.assign(p,payload);}
+    },true);
+    closePartForm();await loadAll();
+  }catch(e){error.textContent=e.message;}finally{btn.disabled=false;}
 }
 
 function renderInventory(){
@@ -209,7 +260,7 @@ function renderInventory(){
   const q = $("inventorySearch").value.toLowerCase();
   const status = $("inventoryStatusFilter").value;
   const rows = state.inventory.filter(p => {
-    const text = Object.values(p).join(" ").toLowerCase();
+    const text = JSON.stringify(p).toLowerCase();
     return (!q || text.includes(q)) && (status==="All" || p.status===status);
   });
 
@@ -338,48 +389,9 @@ async function editSelectedInventory(){
 }
 
 async function editPart(id){
-  const part = state.inventory.find(p => Number(p.id) === Number(id));
-  if(!part) return alert("Part not found.");
-
-  const category = prompt("Category:", part.category || "Other");
-  if(category === null) return;
-
-  const name = prompt("Part name:", part.name || "");
-  if(name === null) return;
-  if(!name.trim()) return alert("Part name is required.");
-
-  const priceText = prompt("Price:", Number(part.price || 0));
-  if(priceText === null) return;
-  const price = Number(String(priceText).replace(/[$,]/g,""));
-  if(!Number.isFinite(price) || price < 0) return alert("Enter a valid price.");
-
-  let quantity = qtyOf(part);
-  if(part.status !== "Used"){
-    const qtyText = prompt("Quantity:", quantity);
-    if(qtyText === null) return;
-    quantity = parseQty(qtyText);
-  }
-
-  const source = prompt("Source:", part.source || "");
-  if(source === null) return;
-
-  const payload = {
-    category: category.trim() || "Other",
-    name: name.trim(),
-    price,
-    source: source.trim()
-  };
-
-  if(part.status !== "Used") payload.quantity = quantity;
-
-  const { error } = await local
-    .from("inventory")
-    .update(payload)
-    .eq("id", id)
-    ;
-
-  if(error) return alert(error.message);
-  await loadAll();
+  const part=state.inventory.find(p=>Number(p.id)===Number(id));
+  if(!part)return alert("Part not found.");
+  openPartForm(part);
 }
 
 async function deleteSelectedInventory(){
