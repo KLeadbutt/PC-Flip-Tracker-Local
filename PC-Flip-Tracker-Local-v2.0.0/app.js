@@ -1,5 +1,5 @@
 
-const APP_VERSION = "2.0.1-local";
+const APP_VERSION = "2.0.2-local";
 
 let state = {
   inventory: [],
@@ -99,6 +99,7 @@ function bindUI(){
   });
 
   $("addPartBtn").addEventListener("click", addPart);
+  $("partPending").addEventListener("change", () => { $("addPartBtn").textContent = $("partPending").checked ? "Add Pending Purchase" : "Add"; });
   $("inventorySearch").addEventListener("input", renderInventory);
   $("inventoryStatusFilter").addEventListener("change", renderInventory);
   $("inventorySelectBtn").addEventListener("click", toggleInventorySelectMode);
@@ -160,7 +161,7 @@ function showPage(pageId){
 }
 
 function updateProfitAndDashboard(){
-  const spent = state.inventory.reduce((sum,p)=>sum+lineCost(p),0);
+  const spent = state.inventory.filter(p=>p.status!=="Pending").reduce((sum,p)=>sum+lineCost(p),0);
   const sales = state.builds.reduce((sum,b)=>sum+Number(b.sale_price||0),0);
   const inStockValue = state.inventory.filter(p=>p.status==="In Stock").reduce((sum,p)=>sum+lineCost(p),0);
   const profit = state.builds.filter(b=>Number(b.sale_price)>0).reduce((sum,b)=>sum+Number(b.sale_price)-buildCost(b.id),0);
@@ -171,7 +172,7 @@ function updateProfitAndDashboard(){
   $("totalSales").textContent = money(sales);
   $("stockCount").textContent = state.inventory.filter(p=>p.status==="In Stock").reduce((sum,p)=>sum+qtyOf(p),0);
 
-  const recent = [...state.inventory].slice(0,5).map(p => `<div class="mini-row"><span>${escapeHtml(p.name)} <em>Qty ${qtyOf(p)}</em></span><strong>${money(lineCost(p))}</strong></div>`).join("");
+  const recent = [...state.inventory].slice(0,5).map(p => `<div class="mini-row"><span>${escapeHtml(p.name)} <em>Qty ${qtyOf(p)}${p.status === "Pending" ? " • Pending" : ""}</em></span><strong>${money(lineCost(p))}</strong></div>`).join("");
   $("recentActivity").innerHTML = recent || `<p class="muted">No parts yet.</p>`;
 }
 
@@ -187,8 +188,8 @@ async function addPart(){
     price,
     quantity,
     source: $("partSource").value.trim(),
-    acquired_date: today(),
-    status: "In Stock"
+    acquired_date: $("partPending").checked ? "" : today(),
+    status: $("partPending").checked ? "Pending" : "In Stock"
   };
   const { error } = await local.from("inventory").insert(payload);
   if(error) return alert(error.message);
@@ -196,6 +197,8 @@ async function addPart(){
   $("partPrice").value = "";
   if($("partQty")) $("partQty").value = "1";
   $("partSource").value = "";
+  $("partPending").checked = false;
+  $("addPartBtn").textContent = "Add";
   await loadAll();
 }
 
@@ -220,12 +223,13 @@ function renderInventory(){
           ${selectMode ? `<div class="select-dot ${isSelected ? "checked" : ""}">${isSelected ? "✓" : ""}</div>` : ""}
           <div class="item-main">
             <div class="item-title">${escapeHtml(p.name)}</div>
-            <div class="item-sub">${escapeHtml(p.category)} • ${escapeHtml(p.status)} • Qty ${qtyOf(p)}${p.source ? " • " + escapeHtml(p.source) : ""}</div>
+            <div class="item-sub">${escapeHtml(p.category)} • ${p.status === "Pending" ? `<strong style="color:#fbbf24">Pending</strong>` : escapeHtml(p.status)} • Qty ${qtyOf(p)}${p.source ? " • " + escapeHtml(p.source) : ""}</div>
           </div>
           <div class="item-price"><small>${money(p.price)} ea</small><br>${money(lineCost(p))}</div>
         </div>
         ${selectMode ? "" : `
           <div class="item-actions">
+            ${p.status === "Pending" ? `<button class="primary" onclick="event.stopPropagation(); resolvePending(${p.id},true)">Bought</button><button class="danger" onclick="event.stopPropagation(); resolvePending(${p.id},false)">Not Bought</button>` : ""}
             <button onclick="event.stopPropagation(); editPart(${p.id})">Edit</button>
             <button onclick="event.stopPropagation(); setPartQty(${p.id})">Set Qty</button>
             <button class="danger" onclick="event.stopPropagation(); deletePart(${p.id})">Delete</button>
@@ -236,10 +240,30 @@ function renderInventory(){
   updateInventorySelectionUI();
 }
 
+async function resolvePending(id,bought){
+  const part=state.inventory.find(p=>p.id===id && p.status==="Pending");
+  if(!part) return;
+  let price=part.price;
+  if(bought){
+    const answer=prompt("Actual purchase price per unit:",price);
+    if(answer===null)return;
+    if(!answer.trim())return alert("Enter the actual purchase price.");
+    price=Number(answer.replace(/[$,]/g,""));
+    if(!Number.isFinite(price)||price<0)return alert("Enter a valid price.");
+  }else if(!confirm("Remove this pending purchase?"))return;
+  try{await transact(d=>{
+    const p=d.inventory.find(p=>p.id===id && p.status==="Pending");
+    if(!p)throw new Error("Purchase status changed; refresh and try again.");
+    if(bought){p.status="In Stock";p.price=price;p.acquired_date=today();}
+    else d.inventory=d.inventory.filter(p=>p.id!==id);
+  },true);}catch(e){return alert(e.message);}
+  await loadAll();
+}
+
 async function setPartQty(id){
   const part = state.inventory.find(p => Number(p.id) === Number(id));
   if(!part) return;
-  if(part.status !== "In Stock") return alert("Remove this part from its build before changing quantity.");
+  if(part.status === "Used") return alert("Remove this part from its build before changing quantity.");
   const value = prompt(`Quantity for ${part.name}:`, qtyOf(part));
   if(value === null) return;
   const quantity = parseQty(value);
@@ -303,7 +327,7 @@ function updateInventorySelectionUI(){
   if(countEl) countEl.textContent = `${count} selected`;
   if(bar) bar.classList.toggle("hidden", !state.inventorySelectMode || count === 0);
   if(editBtn) editBtn.disabled = count !== 1;
-  if(buildBtn) buildBtn.disabled = count === 0;
+  if(buildBtn) buildBtn.disabled = !state.inventory.some(p=>state.selectedInventoryIds.has(Number(p.id)) && p.status === "In Stock");
   if(deleteBtn) deleteBtn.disabled = count === 0;
 }
 
@@ -330,7 +354,7 @@ async function editPart(id){
   if(!Number.isFinite(price) || price < 0) return alert("Enter a valid price.");
 
   let quantity = qtyOf(part);
-  if(part.status === "In Stock"){
+  if(part.status !== "Used"){
     const qtyText = prompt("Quantity:", quantity);
     if(qtyText === null) return;
     quantity = parseQty(qtyText);
@@ -346,7 +370,7 @@ async function editPart(id){
     source: source.trim()
   };
 
-  if(part.status === "In Stock") payload.quantity = quantity;
+  if(part.status !== "Used") payload.quantity = quantity;
 
   const { error } = await local
     .from("inventory")
@@ -362,7 +386,7 @@ async function deleteSelectedInventory(){
   const ids = selectedInventoryIds();
   if(!ids.length) return;
 
-  const usedCount = state.inventory.filter(p => ids.includes(Number(p.id)) && p.status !== "In Stock").length;
+  const usedCount = state.inventory.filter(p => ids.includes(Number(p.id)) && p.status === "Used").length;
   const warning = usedCount ? `
 
 ${usedCount} selected part(s) are used in builds and will be removed from those builds too.` : "";
@@ -388,7 +412,7 @@ async function createBuildFromSelectedInventory(){
   if(!inStockIds.length) return alert("Select at least one in-stock part.");
 
   if(inStockIds.length !== ids.length){
-    if(!confirm("Some selected parts are already used. Create a build using only the in-stock selected parts?")) return;
+    if(!confirm("Some selected parts are pending or already used. Create a build using only the in-stock selected parts?")) return;
   }
 
   const name = prompt("Build name:");

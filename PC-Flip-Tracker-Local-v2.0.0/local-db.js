@@ -51,7 +51,7 @@ function validateBackup(d){
   let max=0; const allIds=new Set();
   for(const t of TABLES){for(const r of d[t]){if(!r||!Number.isSafeInteger(r.id)||r.id<1||allIds.has(r.id))throw new Error('Invalid record ID');allIds.add(r.id);max=Math.max(max,r.id);}}
   const str=(v)=>typeof v==='string'; const price=(v)=>typeof v==='number'&&Number.isFinite(v)&&v>=0;
-  for(const p of d.inventory)if(!str(p.name)||!str(p.category)||!str(p.source)||!price(p.price)||!Number.isSafeInteger(p.quantity)||p.quantity<1||!['In Stock','Used'].includes(p.status))throw new Error('Invalid inventory record');
+  for(const p of d.inventory)if(!str(p.name)||!str(p.category)||!str(p.source)||!price(p.price)||!Number.isSafeInteger(p.quantity)||p.quantity<1||!['In Stock','Used','Pending'].includes(p.status))throw new Error('Invalid inventory record');
   for(const b of d.builds)if(!str(b.name)||!price(b.sale_price))throw new Error('Invalid build');
   for(const n of d.notes)if(!str(n.title)||!str(n.body))throw new Error('Invalid note');
   const linked=new Set();

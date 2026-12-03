@@ -53,6 +53,7 @@
               <input id="partPrice" inputmode="decimal" placeholder="Price" />
               <input id="partQty" inputmode="numeric" pattern="[0-9]*" placeholder="Qty" value="1" />
               <input id="partSource" placeholder="Source" />
+              <label style="display:flex;align-items:center;gap:8px;grid-column:1/-1"><input id="partPending" type="checkbox" style="width:auto;min-width:0;accent-color:#00a6ff" /> Future purchase (pending)</label>
               <button id="addPartBtn" class="primary">Add</button>
             </div>
           </div>
@@ -60,7 +61,7 @@
             <div class="toolbar-row">
               <input id="inventorySearch" placeholder="Search inventory..." />
               <select id="inventoryStatusFilter">
-                <option>All</option><option>In Stock</option><option>Used</option>
+                <option>All</option><option>In Stock</option><option>Pending</option><option>Used</option>
               </select>
               <button id="inventorySelectBtn">Select</button>
             </div>
@@ -134,7 +135,7 @@
             <button id="checkUpdateBtn">Check for Updates</button>
             <button id="applyUpdateBtn" class="primary" hidden>Apply Update</button>
             <p id="updateStatus" class="muted" role="status"></p>
-            <details><summary>Changelog</summary><h3>v2.0.1</h3><ul><li>Correct local dates for new inventory and builds.</li><li>Quiet update controls and status in Settings.</li><li>Last backup export timestamp.</li></ul><h3>v2.0.0</h3><p>Initial offline Local Edition with inventory, builds, notes and backups.</p></details>
+            <details><summary>Changelog</summary><h3>v2.0.2</h3><ul><li>Track future purchases in Parts.</li><li>Mark pending parts Bought or Not Bought; adjust actual purchase price.</li><li>Pending purchases excluded from spending, stock and builds.</li></ul><h3>v2.0.1</h3><ul><li>Correct local dates for new inventory and builds.</li><li>Quiet update controls and status in Settings.</li><li>Last backup export timestamp.</li></ul><h3>v2.0.0</h3><p>Initial offline Local Edition with inventory, builds, notes and backups.</p></details>
           </div>
           <div class="card">
             <h2>Install on iPhone</h2>
