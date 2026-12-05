@@ -1,5 +1,5 @@
 
-const APP_VERSION = "2.2.0-local";
+const APP_VERSION = "2.2.1-local";
 
 let state = {
   inventory: [],
@@ -104,12 +104,13 @@ function bindUI(){
   $("openPartForm").addEventListener("click", () => $("partFormPanel").classList.contains("hidden") ? openPartForm() : closePartForm());
   $("cancelPartForm").addEventListener("click", closePartForm);
   $("partCategory").addEventListener("change", () => renderPartSpecs({}));
+  $("partSource").addEventListener("change", updateSourceField);
   $("partPending").addEventListener("change", updatePartFormButton);
   $("inventorySearch").addEventListener("input", renderInventory);
   $("toggleInventoryFilters").addEventListener("click", () => {
     const open = $("inventoryFilters").classList.toggle("hidden") === false;
     $("toggleInventoryFilters").setAttribute("aria-expanded", String(open));
-    $("filterChevron").textContent = open ? "⌃" : "⌄";
+    $("filterChevron").classList.toggle("open",open);
   });
   ["inventoryCategoryFilter","inventoryBrandFilter","inventoryStatusFilter","inventorySourceFilter","inventorySort"].forEach(id=>$(id).addEventListener("change",()=>{
     if(id==="inventoryCategoryFilter") inventorySpecSelection={};
@@ -218,6 +219,11 @@ function renderPartSpecs(values={}){
   $("partSpecs").innerHTML=fields.map(([key,label,placeholder])=>`<label>${label} (optional)<input data-spec="${key}" placeholder="${escapeHtml(placeholder)}" value="${escapeHtml(values[key]||"")}" /></label>`).join("");
 }
 function updatePartFormButton(){ $("addPartBtn").textContent=editingPartId!==null ? "Save Changes" : $("partPending").checked ? "Add Pending Purchase" : "Add Part"; }
+const sourceDefaults=["Marketplace","eBay","Amazon","Newegg","Micro Center"];
+function rememberedSources(){try{const rows=JSON.parse(localStorage.getItem("pc-flip-source-history")||"[]");return Array.isArray(rows)?rows.filter(x=>typeof x==="string"&&x.length<=500):[];}catch{return [];}}
+function rememberSource(value){if(!value)return;try{localStorage.setItem("pc-flip-source-history",JSON.stringify([...new Set([value,...rememberedSources()])].slice(0,100)));}catch{}}
+function updateSourceField(){const custom=$("partSource").value==="__custom__";$("partSourceCustomLabel").hidden=!custom;$("partSourceCustom").required=custom;}
+function fillSources(part){const values=[...new Set([...sourceDefaults,...rememberedSources(),...state.inventory.map(p=>p.source).filter(Boolean),...(part?.source?[part.source]:[])])];const sel=$("partSource");sel.replaceChildren(...values.filter(v=>v!=="__custom__").map(v=>new Option(v,v)),new Option("Not specified",""),new Option("Other…","__custom__"));sel.value=part?part.source||"":"Marketplace";$("partSourceCustom").value="";updateSourceField();}
 function openPartForm(part=null){
   editingPartId=part?.id ?? null;
   const category=part?.category || "Other";
@@ -230,7 +236,7 @@ function openPartForm(part=null){
   $("partPrice").value=part?.price ?? "";
   $("partQty").value=part?.quantity ?? 1;
   $("partQty").disabled=part?.status==="Used";
-  $("partSource").value=part?.source || "";
+  fillSources(part);
   $("partPending").checked=part?.status==="Pending";
   $("partPending").disabled=!!part;
   renderPartSpecs(part?.specs || {});
@@ -239,14 +245,14 @@ function openPartForm(part=null){
   updatePartFormButton();
   $("partFormPanel").classList.remove("hidden");
   $("openPartForm").setAttribute("aria-expanded","true");
-  $("openPartForm").textContent="−";
+  $("openPartForm").classList.add("is-open");
   $("partFormPanel").scrollIntoView({block:"nearest"});
 }
 function closePartForm(){
   editingPartId=null;
   $("partFormPanel").classList.add("hidden");
   $("openPartForm").setAttribute("aria-expanded","false");
-  $("openPartForm").textContent="+";
+  $("openPartForm").classList.remove("is-open");
 }
 function composePartName(brand,model,specs,details){
   const identity=brand && !model.toLowerCase().startsWith(brand.toLowerCase()+" ") && model.toLowerCase()!==brand.toLowerCase() ? brand+" "+model : model;
@@ -262,14 +268,14 @@ async function addPart(){
     const price=Number(String($("partPrice").value).replace(/[$,]/g,""));
     if(!Number.isFinite(price)||price<0)throw new Error("Enter a valid price.");
     const quantity=parseQty($("partQty").value||"1");
-    const payload={category:$("partCategory").value,name:composePartName(brand,model,specs,details),brand,model,specs,details,price,quantity,source:$("partSource").value.trim()};
+    const payload={category:$("partCategory").value,name:composePartName(brand,model,specs,details),brand,model,specs,details,price,quantity,source:($("partSource").value==="__custom__"?$("partSourceCustom").value:$("partSource").value).trim()};
     const id=editingPartId,pending=$("partPending").checked;
     btn.disabled=true;
     await transact(d=>{
       if(id===null)insertRow(d,"inventory",{...payload,acquired_date:pending?"":today(),status:pending?"Pending":"In Stock"});
       else {const p=d.inventory.find(p=>p.id===id);if(!p)throw new Error("Part no longer exists.");if(p.status==="Used")payload.quantity=p.quantity;Object.assign(p,payload);}
     },true);
-    closePartForm();await loadAll();
+    rememberSource(payload.source);closePartForm();await loadAll();
   }catch(e){error.textContent=e.message;}finally{btn.disabled=false;}
 }
 

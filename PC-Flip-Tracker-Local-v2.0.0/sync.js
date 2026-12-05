@@ -37,30 +37,35 @@ const Sync = (() => {
   const vaultKey='pc-flip-sync-vault-v1', repoKey='pc-flip-sync-repo-v1', trustKey='pc-flip-sync-trust-v1';
   let session=null, busy=false, timer, conflict=null, lastRecovery=null;
   const el=id=>document.getElementById(id);
-  function read(key){try{return localStorage.getItem(key);}catch{return null;}}
-  function store(key,val){try{localStorage.setItem(key,val);return true;}catch{return false;}}
-  function forget(key){try{localStorage.removeItem(key);}catch{}}
+  const prefsRecord='sync-preferences-v2';let prefs={},prefsReady=false,lastUnlock='',lastAttempt='',lastMessage='';
+  const syncKey=k=>k===vaultKey||k===repoKey||k===trustKey||k.startsWith('pc-flip-sync-base-v1:')||k.startsWith('pc-flip-experimental-base-v1:');
+  async function prefsTx(mutator){const db=await database();return new Promise((resolve,reject)=>{const tx=db.transaction('data',mutator?'readwrite':'readonly'),store=tx.objectStore('data'),req=store.get(prefsRecord);let out,err;req.onsuccess=()=>{try{out=req.result||{};if(mutator){mutator(out);store.put(out,prefsRecord);}}catch(e){err=e;tx.abort();}};tx.oncomplete=()=>resolve(out);tx.onabort=tx.onerror=()=>reject(err||tx.error||Error('Could not save sync preferences.'));});}
+  async function loadPrefs(){const legacy={};try{for(let i=0;i<localStorage.length;i++){const k=localStorage.key(i);if(k&&syncKey(k))legacy[k]=localStorage.getItem(k);}}catch{}prefs=await prefsTx(v=>{for(const [k,x] of Object.entries(legacy))if(!Object.hasOwn(v,k))v[k]=x;});prefsReady=true;try{for(const k of Object.keys(legacy))localStorage.removeItem(k);}catch{}}
+  function read(key){return prefs[key]??null;}
+  async function changePrefs(changes){if(!prefsReady)throw Error('Sync preference storage unavailable. Local data retained.');prefs=await prefsTx(v=>Object.assign(v,changes));}
+  async function store(key,val){await changePrefs({[key]:val});return true;}
+  async function forget(key){await changePrefs({[key]:null});}
+  function diagnostics(){el('syncDiagnostics').textContent=`Credential storage: ${prefsReady?'IndexedDB':'unavailable'} · Device trust: ${trusted()?'enabled':'disabled'} · Last unlock: ${lastUnlock||'not recorded this session'} · Last sync attempt: ${lastAttempt||'not attempted'} · Status: ${lastMessage||'not checked'}`;}
   function trusted(){try{const t=JSON.parse(read(trustKey)||'null');return t&&typeof t.repo==='string'&&typeof t.pass==='string'&&t.pass.length>=16?t:null;}catch{return null;}}
   async function saveTrust(s){
     const vault=await SyncCore.seal({repo:s.repo,token:s.token},s.pass,'credential-vault');
-    if(!store(vaultKey,JSON.stringify(vault)))throw new Error('Could not remember the encrypted token. Device trust was not enabled.');
-    if(!store(trustKey,JSON.stringify({repo:s.repo,pass:s.pass})))throw new Error('Could not save device trust. Sync will require the passphrase next time.');
+    await changePrefs({[vaultKey]:JSON.stringify(vault),[trustKey]:JSON.stringify({repo:s.repo,pass:s.pass})});
     el('syncRemember').checked=true;
   }
   const metaKey=s=>'pc-flip-sync-base-v1:'+s.repo.toLowerCase()+':'+s.branch;
   function meta(s){try{return JSON.parse(read(metaKey(s))||'null');}catch{return null;}}
-  function stamp(s,hash){if(!store(metaKey(s),JSON.stringify({hash,time:new Date().toISOString()})))throw new Error('Could not save sync history. No automatic overwrite will occur.');}
-  function status(msg){el('syncStatus').textContent=msg;}
+  async function stamp(s,hash){await store(metaKey(s),JSON.stringify({hash,time:new Date().toISOString()}));}
+  function status(msg){el('syncStatus').textContent=msg;lastMessage=msg;diagnostics();}
   function controls(){
-    el('syncConnect').disabled=busy||!!session;
+    el('syncConnect').disabled=busy||!!session||!prefsReady;
     el('syncDisconnect').disabled=busy||!session;
-    el('syncNow').disabled=busy||!session;
+    el('syncNow').disabled=busy||(!session&&!trusted());
     el('syncRepo').disabled=busy||!!session;
     el('syncToken').disabled=busy||!!session;
     el('syncPass').disabled=busy||!!session;
     el('syncRemember').disabled=busy||!!session;
     el('syncForget').disabled=busy||!!session||(!read(vaultKey)&&!read(trustKey));
-    el('syncTrust').disabled=busy;
+    el('syncTrust').disabled=busy||!prefsReady;diagnostics();
     if(session)el('syncTrust').checked=!!trusted();
     el('syncResolve').hidden=!conflict;
     for(const id of ['syncKeepLocal','syncUseCloud','syncExportLocal','syncExportCloud'])el(id).disabled=busy||!conflict;
@@ -112,10 +117,10 @@ const Sync = (() => {
       await loadAll();
     }finally{view.inert=false;}
   }
-  function schedule(delay=3000){clearTimeout(timer);if(session)timer=setTimeout(()=>run(),delay);}
+  function schedule(delay=3000){clearTimeout(timer);if(session||trusted())timer=setTimeout(()=>run(),delay);}
   async function exclusive(fn){
     if(busy)return;busy=true;controls();
-    try{if(navigator.locks?.request)await navigator.locks.request('pc-flip-sync',{ifAvailable:true},async lock=>{if(lock)await fn();else status('Another app window is synchronizing. Try again shortly.');});else await fn();}
+    try{if(navigator.locks?.request)await navigator.locks.request('pc-flip-sync',{ifAvailable:true},async lock=>{if(lock){prefs=await prefsTx();await fn();}else status('Another app window is synchronizing. Try again shortly.');});else await fn();}
     catch(e){status(e?.message||'Synchronization failed. Local data retained.');}
     finally{busy=false;controls();}
   }
@@ -131,9 +136,9 @@ const Sync = (() => {
     if(action==='missing'){conflict=null;status('Cloud snapshot is missing. Sync stopped to protect your data. Restore it from GitHub history or reconnect to a new private repository.');return;}
     if(action==='conflict'){conflict={local,lh,cloud};status('Both copies differ. No data overwritten. Resolve the conflict below.');return;}
     conflict=null;
-    if(action==='push'){if(SyncCore.canonical(await current())!==SyncCore.canonical(local))throw new Error('Local data changed during sync. Try again.');await push(s,local,cloud);stamp(s,lh);status('Local changes uploaded (encrypted).');}
-    else if(action==='pull'){await pull(cloud.data,local);stamp(s,cloud.hash);status('Cloud changes downloaded.');}
-    else{stamp(s,lh);status('Up to date.');}
+    if(action==='push'){if(SyncCore.canonical(await current())!==SyncCore.canonical(local))throw new Error('Local data changed during sync. Try again.');await push(s,local,cloud);await stamp(s,lh);status('Local changes uploaded (encrypted).');}
+    else if(action==='pull'){await pull(cloud.data,local);await stamp(s,cloud.hash);status('Cloud changes downloaded.');}
+    else{await stamp(s,lh);status('Up to date.');}
   }
   // Independent encrypted snapshot and baseline; core records are never touched here.
   const expPath='/contents/experimental.enc.json';
@@ -141,7 +146,7 @@ const Sync = (() => {
   const expMeta=s=>'pc-flip-experimental-base-v1:'+s.repo.toLowerCase()+':'+s.branch;
   const expHash=async d=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(SyncCore.canonical(d)))),n=>n.toString(16).padStart(2,'0')).join('');
   function expStatus(message){el('expSyncStatus').textContent=message;el('expSyncResolve').hidden=!expConflict;}
-  function expStamp(s,h){if(!store(expMeta(s),h))throw Error('Could not save experimental sync baseline.');}
+  async function expStamp(s,h){await store(expMeta(s),h);}
   async function expRemote(s){
     const r=await api(s,expPath+'?ref='+encodeURIComponent(s.branch));if(r.status===404)return null;if(!r.ok)throw Error('Experimental download failed ('+r.status+').');
     const j=await r.json();if(j.type!=='file'||j.encoding!=='base64'||typeof j.sha!=='string'||typeof j.content!=='string')throw Error('Invalid experimental cloud file.');
@@ -159,13 +164,13 @@ const Sync = (() => {
     if(action==='missing'){expConflict=null;expStatus('Experimental cloud file missing; restore from GitHub history. Local data retained.');return;}
     if(action==='conflict'){expConflict={local,lh,cloud};expStatus('Experimental conflict — both copies retained. Choose a copy in Settings.');return;}
     expConflict=null;
-    if(action==='push'){if(await expHash(await Experimental.current())!==lh)throw Error('Experimental records changed; retry sync.');await expPush(s,local,cloud);expStamp(s,lh);}
-    else if(action==='pull'){await Experimental.replaceFromCloud(cloud.data,local);expStamp(s,cloud.hash);}
-    else expStamp(s,lh);
+    if(action==='push'){if(await expHash(await Experimental.current())!==lh)throw Error('Experimental records changed; retry sync.');await expPush(s,local,cloud);await expStamp(s,lh);}
+    else if(action==='pull'){await Experimental.replaceFromCloud(cloud.data,local);await expStamp(s,cloud.hash);}
+    else await expStamp(s,lh);
     expStatus('Experimental data synchronized · '+new Date().toLocaleTimeString());
   }
   async function perform(){
-    try{await performCore();}catch(e){status(e.message||'Core sync failed.');}
+    lastAttempt=new Date().toLocaleString();diagnostics();try{await performCore();}catch(e){status(e.message||'Core sync failed.');}
     try{await performExperimental();}catch(e){expStatus(e.message||'Experimental sync failed.');}
   }
   async function resolveExperimental(choice){
@@ -175,12 +180,12 @@ const Sync = (() => {
       const s=session,c=expConflict;await verify(s);const local=await Experimental.current(),cloud=await expRemote(s);
       if(!cloud||cloud.sha!==c.cloud.sha||await expHash(local)!==c.lh)throw Error('Experimental copies changed; sync again before resolving.');
       await Experimental.recovery({saved_at:new Date().toISOString(),local,cloud:cloud.data});el('expSyncRecovery').hidden=false;
-      if(choice==='device'){if(await expHash(await Experimental.current())!==c.lh)throw Error('Local experimental data changed.');await expPush(s,local,cloud);expStamp(s,c.lh);}
-      else{await Experimental.replaceFromCloud(cloud.data,local);expStamp(s,cloud.hash);}
+      if(choice==='device'){if(await expHash(await Experimental.current())!==c.lh)throw Error('Local experimental data changed.');await expPush(s,local,cloud);await expStamp(s,c.lh);}
+      else{await Experimental.replaceFromCloud(cloud.data,local);await expStamp(s,cloud.hash);}
       expConflict=null;expStatus('Experimental conflict resolved. Recovery copies available.');
     }catch(e){expStatus(e.message);}});
   }
-  const run=()=>{if(session&&!busy)return exclusive(perform);};
+  const run=()=>{if(!busy){if(session)return exclusive(perform);if(trusted())return autoUnlock();}};
   async function connect(){
     await exclusive(async()=>{
       const repo=el('syncRepo').value.trim();const pass=el('syncPass').value;let token=el('syncToken').value.trim();
@@ -190,30 +195,31 @@ const Sync = (() => {
       if(!token){const saved=read(vaultKey);if(!saved)throw new Error('Enter a fine-grained GitHub token.');const v=await SyncCore.unseal(JSON.parse(saved),pass,'credential-vault');if(v.repo.toLowerCase()!==repo.toLowerCase())throw new Error('Saved credential is for another repository. Enter its token.');token=v.token;}
       if(!token.startsWith('github_pat_'))throw new Error('Use a fine-grained GitHub personal access token.');
       const candidate={repo,token,pass,branch:null};await verify(candidate);
-      if(el('syncTrust').checked){await saveTrust(candidate);}else if(el('syncRemember').checked){forget(trustKey);const vault=await SyncCore.seal({repo,token},pass,'credential-vault');if(!store(vaultKey,JSON.stringify(vault)))throw new Error('Could not store the encrypted credential. Uncheck Remember token and try again.');}else{forget(trustKey);forget(vaultKey);}
-      store(repoKey,repo);session=candidate;el('syncToken').value='';el('syncPass').value='';await perform();
+      if(el('syncTrust').checked){await saveTrust(candidate);}else if(el('syncRemember').checked){const vault=await SyncCore.seal({repo,token},pass,'credential-vault');await changePrefs({[trustKey]:null,[vaultKey]:JSON.stringify(vault)});}else{await changePrefs({[trustKey]:null,[vaultKey]:null});}
+      await store(repoKey,repo);session=candidate;lastUnlock=new Date().toLocaleString();el('syncToken').value='';el('syncPass').value='';await perform();
     });
   }
   async function autoUnlock(){
-    const t=trusted();if(!t||session)return;
+    if(!trusted()||session)return;
     await exclusive(async()=>{
+      const t=trusted();if(!t||session)return;
       try{
         const saved=read(vaultKey);if(!saved)throw new Error('Saved token missing.');
         const v=await SyncCore.unseal(JSON.parse(saved),t.pass,'credential-vault');
         if(v.repo.toLowerCase()!==t.repo.toLowerCase()||!v.token.startsWith('github_pat_'))throw new Error('Saved credentials do not match.');
         session={repo:t.repo,token:v.token,pass:t.pass,branch:null};
-        el('syncRepo').value=t.repo;el('syncTrust').checked=true;
-      }catch{forget(trustKey);el('syncTrust').checked=false;status('Automatic unlock failed. Enter your passphrase again.');return;}
+        el('syncRepo').value=t.repo;el('syncTrust').checked=true;lastUnlock=new Date().toLocaleString();
+      }catch{status('Automatic unlock failed; saved trust retained. Retry or enter your credentials again.');return;}
       await perform();
     });
   }
   async function changeTrust(){
-    if(!el('syncTrust').checked){forget(trustKey);status('Device trust disabled. Next launch requires your passphrase.');controls();return;}
+    if(!el('syncTrust').checked){await exclusive(async()=>{await forget(trustKey);status('Device trust disabled. Next launch requires your passphrase.');});return;}
     el('syncRemember').checked=true;
     if(!session)return;
     await exclusive(async()=>{await saveTrust(session);status('Device trusted. Sync will unlock automatically next time.');});
   }
-  function disconnect(){if(busy)return;forget(trustKey);el('syncTrust').checked=false;session=null;conflict=null;expConflict=null;expStatus('Experimental sync locked.');clearTimeout(timer);el('syncToken').value='';el('syncPass').value='';status('Locked. Local inventory is still available.');controls();}
+  async function disconnect(){if(busy)return;await exclusive(async()=>{await forget(trustKey);el('syncTrust').checked=false;session=null;conflict=null;expConflict=null;expStatus('Experimental sync locked.');clearTimeout(timer);el('syncToken').value='';el('syncPass').value='';status('Locked. Local inventory is still available.');});}
   function download(data,name){const a=document.createElement('a');const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),30000);}
   async function recoveryStore(value){const db=await database();return new Promise((resolve,reject)=>{const tx=db.transaction('data','readwrite');tx.objectStore('data').put(value,'syncRecovery');tx.oncomplete=resolve;tx.onabort=tx.onerror=()=>reject(new Error('Could not preserve recovery copies. Conflict not resolved.'));});}
   async function recoveryLoad(){const db=await database();return new Promise((resolve,reject)=>{const tx=db.transaction('data','readonly');const req=tx.objectStore('data').get('syncRecovery');req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error);});}
@@ -224,23 +230,24 @@ const Sync = (() => {
       const s=session,c=conflict;await verify(s);const d=await current(),cloud=await remote(s);
       if(!cloud||cloud.sha!==c.cloud.sha||await SyncCore.hash(d)!==c.lh)throw new Error('A copy changed. Check for updates to the data again before resolving.');
       const copies={saved_at:new Date().toISOString(),local:d,cloud:cloud.data};await recoveryStore(copies);lastRecovery=copies;
-      if(choice==='local'){if(SyncCore.canonical(await current())!==SyncCore.canonical(d))throw new Error('Local data changed. Try again.');await push(s,d,cloud);stamp(s,c.lh);}
-      else{await pull(cloud.data,d);stamp(s,cloud.hash);}
+      if(choice==='local'){if(SyncCore.canonical(await current())!==SyncCore.canonical(d))throw new Error('Local data changed. Try again.');await push(s,d,cloud);await stamp(s,c.lh);}
+      else{await pull(cloud.data,d);await stamp(s,cloud.hash);}
       conflict=null;status('Conflict resolved. Both prior copies are available under Recovery.');
     });
   }
-  function init(){
+  async function init(){
+    try{await loadPrefs();}catch(e){status('Could not load saved sync settings. '+e.message);}
     el('syncRepo').value=read(repoKey)||'KLeadbutt/PC-Flip-Tracker-Data';el('syncRemember').checked=true;
     el('syncConnect').onclick=connect;el('syncDisconnect').onclick=disconnect;el('syncNow').onclick=run;
     el('syncTrust').checked=!!trusted();el('syncTrust').onchange=changeTrust;
-    el('syncForget').onclick=()=>{forget(trustKey);el('syncTrust').checked=false;forget(vaultKey);status('Saved encrypted credential removed from this device.');controls();};
+    el('syncForget').onclick=()=>exclusive(async()=>{await changePrefs({[trustKey]:null,[vaultKey]:null});el('syncTrust').checked=false;status('Saved encrypted credential removed from this device.');});
     el('syncKeepLocal').onclick=()=>resolveConflict('local');el('syncUseCloud').onclick=()=>resolveConflict('cloud');
     el('syncExportLocal').onclick=()=>{if(conflict)download(conflict.local,'pc-flip-conflict-local.json');};
     el('syncExportCloud').onclick=()=>{if(conflict)download(conflict.cloud.data,'pc-flip-conflict-cloud.json');};
     el('syncRecovery').onclick=()=>{if(lastRecovery)download(lastRecovery,'pc-flip-recovery-copies.json');};
     recoveryLoad().then(r=>{lastRecovery=r;controls();}).catch(()=>{});
     el('expSyncKeepLocal').onclick=()=>resolveExperimental('device');el('expSyncUseCloud').onclick=()=>resolveExperimental('cloud');el('expSyncRecovery').onclick=async()=>{try{const r=await Experimental.recovery();if(r)download(r,'pc-flip-experimental-recovery.json');}catch(e){expStatus(e.message);}};Experimental.recovery().then(r=>{el('expSyncRecovery').hidden=!r;}).catch(()=>{});window.addEventListener('experimental-data-changed',()=>schedule());window.addEventListener('tracker-data-changed',()=>schedule());window.addEventListener('online',()=>schedule(0));window.addEventListener('focus',()=>schedule(1000));document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')schedule(1000);});
-    setInterval(()=>{if(session&&document.visibilityState==='visible')run();},60000);controls();autoUnlock();
+    setInterval(()=>{if((session||trusted())&&document.visibilityState==='visible')run();},60000);controls();autoUnlock();
   }
   return {init};
 })();
