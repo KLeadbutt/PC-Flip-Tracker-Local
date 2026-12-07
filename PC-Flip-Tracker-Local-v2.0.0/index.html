@@ -59,7 +59,7 @@
         <section id="inventoryPage" class="page">
           <div class="card compact inventory-tools">
             <div class="inventory-search-row"><input id="inventorySearch" placeholder="Search inventory..." aria-label="Search inventory" /><button id="openPartForm" class="primary add-part-toggle" aria-label="Add part" aria-expanded="false" aria-controls="partFormPanel"><span class="plus-glyph" aria-hidden="true"></span></button></div>
-            <div class="inventory-filter-row"><button id="toggleInventoryFilters" class="filter-toggle" aria-expanded="false" aria-controls="inventoryFilters"><span>Filters <span id="filterCount"></span></span><span id="filterChevron" aria-hidden="true"></span></button><button id="inventorySelectBtn">Select</button></div>
+            <div class="inventory-filter-row"><button id="toggleInventoryFilters" class="filter-toggle" aria-expanded="false" aria-controls="inventoryFilters"><span>Filters <span id="filterCount"></span></span><span id="filterChevron" aria-hidden="true"></span></button><button id="clearInventoryFilters" class="filter-reset toolbar-reset" type="button">Reset filters</button><button id="inventorySelectBtn">Select</button></div>
             <div id="inventoryFilters" class="inventory-filter-panel hidden">
               <div class="filter-grid">
                 <label>Component type<select id="inventoryCategoryFilter"><option value="">All types</option></select></label>
@@ -69,7 +69,6 @@
                 <div id="inventorySpecFilters" class="filter-grid filter-wide"></div>
                 <label class="filter-wide">Sort by<select id="inventorySort"><option value="newest">Newest added</option><option value="oldest">Oldest added</option><option value="category">Component type</option><option value="brand">Brand</option><option value="socket">Socket type</option><option value="name">Name (A–Z)</option><option value="priceAsc">Unit price (low to high)</option><option value="priceDesc">Unit price (high to low)</option><option value="valueDesc">Total value (high to low)</option><option value="quantity">Quantity (high to low)</option></select></label>
               </div>
-              <button id="clearInventoryFilters" class="filter-reset">Reset filters</button>
             </div><p id="inventoryResults" class="muted filter-results" aria-live="polite"></p>
           </div>
           <div id="partFormPanel" class="card hidden">
@@ -104,10 +103,27 @@
         </section>
 
         <section id="buildsPage" class="page">
-          <div class="card compact"><div class="inventory-search-row">
-            <input id="buildSearch" type="search" aria-label="Search builds" placeholder="Search builds..." />
-            <button id="newBuildBtn" class="primary add-part-toggle" aria-label="New build"><span class="plus-glyph" aria-hidden="true"></span></button>
-          </div></div>
+          <div class="card compact build-search-card">
+            <form id="buildSearchForm" class="build-sis-form">
+              <div class="build-sis-filters">
+                <select id="buildCpuFilter" aria-label="CPU brand"><option value="">CPU Brand</option><option>AMD</option><option>Intel</option></select>
+                <select id="buildSocketFilter" aria-label="Socket"><option value="">Socket</option></select>
+                <select id="buildGpuFilter" aria-label="GPU brand"><option value="">GPU Brand</option><option>NVIDIA</option><option>AMD</option><option>Intel</option></select>
+                <select id="buildStatusFilter" aria-label="Build status"><option value="">Build Status</option><option value="progress">In Progress</option><option value="ready">Ready to Sell</option><option value="sold">Sold</option></select>
+              </div>
+              <div class="build-sis-search"><input id="buildSearch" type="search" aria-label="Search builds" placeholder="Enter keywords to search..."/><button type="submit" class="primary">Search</button></div>
+              <div class="build-sis-footer"><p id="buildResults" class="muted filter-results" aria-live="polite"></p><button id="clearBuildSearch" type="button" class="filter-reset toolbar-reset">Reset filters</button></div>
+            </form>
+          </div>
+          <div class="card build-create-card">
+            <h2>New Build</h2>
+            <form id="newBuildForm" class="build-create-form">
+              <label for="newBuildName">Build title</label>
+              <input id="newBuildName" placeholder="e.g. AM4 Gaming PC" required />
+              <p id="newBuildError" class="part-form-error" role="status"></p>
+              <button id="newBuildBtn" type="submit" class="primary">Create New Build</button>
+            </form>
+          </div>
           <div id="buildsList" class="list"></div>
         </section>
 
@@ -164,7 +180,7 @@
             <button id="checkUpdateBtn">Check for Updates</button>
             <button id="applyUpdateBtn" class="primary" hidden>Apply Update</button>
             <p id="updateStatus" class="muted" role="status"></p>
-            <details><summary>Changelog</summary><h3>v2.2.3</h3><ul><li>Builds expand inline with searchable, filterable in-stock part selection.</li><li>Per-build edit, sale and delete actions; unsold profit displays as unset.</li><li>Color-coded component status in Experimental plans.</li></ul><h3>v2.2.2</h3><ul><li>Build planner target sale price is optional; estimated profit stays unset until priced.</li></ul><h3>v2.2.1</h3><ul><li>Mobile date field sizing and centered inventory controls.</li><li>Marketplace default and reusable custom sources.</li><li>Trusted-device credential persistence and diagnostics.</li><li>Editable build plans, capital transfers, personal upgrade parts and actual prices.</li></ul><h3>v2.2.0</h3><ul><li>Optional Experimental workspace: capital, upgrade fund, build planner, expenses, analytics and price history.</li><li>Experimental records sync in a separate encrypted file with separate backups and conflict recovery.</li></ul><h3>v2.1.1</h3><ul><li>Optional trusted-device automatic sync unlock. Lock removes device trust.</li></ul><h3>v2.1.0</h3><ul><li>Optional encrypted private GitHub synchronization, conflict protection and desktop layout.</li></ul><h3>v2.0.4</h3><ul><li>Collapsible inventory filters by component, brand, status, source and recorded specifications.</li><li>Inventory sorting and matching result count.</li></ul><h3>v2.0.3</h3><ul><li>Compact inventory search with a collapsible add/edit form.</li><li>Brand, model and category-specific specifications.</li><li>Existing parts and pending purchases remain compatible.</li></ul><h3>v2.0.2</h3><ul><li>Track future purchases in Parts.</li><li>Mark pending parts Bought or Not Bought; adjust actual purchase price.</li><li>Pending purchases excluded from spending, stock and builds.</li></ul><h3>v2.0.1</h3><ul><li>Correct local dates for new inventory and builds.</li><li>Quiet update controls and status in Settings.</li><li>Last backup export timestamp.</li></ul><h3>v2.0.0</h3><p>Initial offline Local Edition with inventory, builds, notes and backups.</p></details>
+            <details><summary>Changelog</summary><h3>v2.2.5</h3><ul><li>SIS-style build search with optional CPU brand, socket, GPU brand and status filters.</li><li>Reset filters available without expanding inventory or build part filters.</li></ul><h3>v2.2.4</h3><ul><li>Full-width Builds search and dedicated new-build title form.</li></ul><h3>v2.2.3</h3><ul><li>Builds expand inline with searchable, filterable in-stock part selection.</li><li>Per-build edit, sale and delete actions; unsold profit displays as unset.</li><li>Color-coded component status in Experimental plans.</li></ul><h3>v2.2.2</h3><ul><li>Build planner target sale price is optional; estimated profit stays unset until priced.</li></ul><h3>v2.2.1</h3><ul><li>Mobile date field sizing and centered inventory controls.</li><li>Marketplace default and reusable custom sources.</li><li>Trusted-device credential persistence and diagnostics.</li><li>Editable build plans, capital transfers, personal upgrade parts and actual prices.</li></ul><h3>v2.2.0</h3><ul><li>Optional Experimental workspace: capital, upgrade fund, build planner, expenses, analytics and price history.</li><li>Experimental records sync in a separate encrypted file with separate backups and conflict recovery.</li></ul><h3>v2.1.1</h3><ul><li>Optional trusted-device automatic sync unlock. Lock removes device trust.</li></ul><h3>v2.1.0</h3><ul><li>Optional encrypted private GitHub synchronization, conflict protection and desktop layout.</li></ul><h3>v2.0.4</h3><ul><li>Collapsible inventory filters by component, brand, status, source and recorded specifications.</li><li>Inventory sorting and matching result count.</li></ul><h3>v2.0.3</h3><ul><li>Compact inventory search with a collapsible add/edit form.</li><li>Brand, model and category-specific specifications.</li><li>Existing parts and pending purchases remain compatible.</li></ul><h3>v2.0.2</h3><ul><li>Track future purchases in Parts.</li><li>Mark pending parts Bought or Not Bought; adjust actual purchase price.</li><li>Pending purchases excluded from spending, stock and builds.</li></ul><h3>v2.0.1</h3><ul><li>Correct local dates for new inventory and builds.</li><li>Quiet update controls and status in Settings.</li><li>Last backup export timestamp.</li></ul><h3>v2.0.0</h3><p>Initial offline Local Edition with inventory, builds, notes and backups.</p></details>
           </div>
           <div class="card">
             <h2>Install on iPhone</h2>

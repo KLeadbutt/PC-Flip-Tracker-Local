@@ -1,5 +1,5 @@
 
-const APP_VERSION = "2.2.3-local";
+const APP_VERSION = "2.2.5-local";
 
 let state = {
   inventory: [],
@@ -128,8 +128,11 @@ function bindUI(){
   $("inventoryBuildSelectedBtn").addEventListener("click", createBuildFromSelectedInventory);
   $("inventoryDeleteSelectedBtn").addEventListener("click", deleteSelectedInventory);
 
-  $("newBuildBtn").addEventListener("click", createBuild);
-  $("buildSearch").addEventListener("input", renderBuilds);
+  $("newBuildForm").addEventListener("submit", e => {e.preventDefault(); createBuild();});
+  $("newBuildName").addEventListener("input", () => { $("newBuildError").textContent=""; });
+  $("buildSearchForm").addEventListener("submit", e=>{e.preventDefault();applyBuildSearch();});
+  $("buildCpuFilter").addEventListener("change", refreshBuildSockets);
+  $("clearBuildSearch").addEventListener("click", ()=>{resetBuildSearch();renderBuilds();});
 
   $("newNoteBtn").addEventListener("click", createNote);
   $("deleteNoteBtn").addEventListener("click", deleteNote);
@@ -506,20 +509,25 @@ async function createBuildFromSelectedInventory(){
   state.selectedInventoryIds.clear();
   state.inventorySelectMode = false;
   await loadAll();
+  resetBuildSearch();
   showPage("buildsPage");
   selectBuild(data.id, true);
 }
 
 async function createBuild(){
-  const name = prompt("Build name:");
-  if(!name || !name.trim()) return;
-  const { data, error } = await local.from("builds").insert({
-    name: name.trim(),
-    created_date: today(),
-    sale_price: 0
-  }).select().single();
-  if(error) return alert(error.message);
-  await loadAll();selectBuild(data.id,true);
+  const field=$("newBuildName"), button=$("newBuildBtn"), message=$("newBuildError");
+  if(button.disabled) return;
+  const name=field.value.trim();
+  if(!name){message.textContent="Enter a build title.";field.focus();return;}
+  button.disabled=true;button.textContent="Creating…";message.textContent="";
+  try {
+    const {data,error}=await local.from("builds").insert({name,created_date:today(),sale_price:0}).select().single();
+    if(error) throw new Error(error.message);
+    if(field.value.trim()===name) field.value="";
+    resetBuildSearch();
+    await loadAll();selectBuild(data.id,true);
+  } catch(e){message.textContent=e.message||"Unable to create build.";}
+  finally{button.disabled=false;button.textContent="Create New Build";}
 }
 
 function buildGroupKey(part){
@@ -583,15 +591,55 @@ function pickerState(id){
   if(!buildPickerState.has(id))buildPickerState.set(id,{open:false,filters:false,q:'',category:'',brand:'',source:'',specs:{},sort:'newest'});
   return buildPickerState.get(id);
 }
+// Filters are view state only, never written to inventory or synchronized.
+let appliedBuildSearch={cpu:'',socket:'',gpu:'',status:'',q:''};
+function linkedBuildParts(id){
+  const ids=new Set(state.buildParts.filter(bp=>Number(bp.build_id)===Number(id)).map(bp=>Number(bp.inventory_id)));
+  return state.inventory.filter(p=>ids.has(Number(p.id)));
+}
+function normalizedSocket(value){return String(value||'').trim().toUpperCase().replace(/[\s-]+/g,'');}
+function socketPlatform(s){return /^(AM[0-9]|FM[0-9]|TR[0-9]|STR|SP[0-9])/.test(s)?'AMD':/^LGA/.test(s)?'Intel':'';}
+function processorBrand(text){if(/\bi[3579][ -]?\d/i.test(text))return 'Intel';return /\b(?:amd|ryzen|threadripper|athlon|epyc)\b/i.test(text)?'AMD':/\b(?:intel|core\s*(?:ultra|i[3579])|i[3579](?=[- ]?\d)|pentium|celeron|xeon)\b/i.test(text)?'Intel':'';}
+function graphicsBrand(text){if(/\brx\s*\d/i.test(text))return 'AMD';return /\b(?:nvidia|geforce|rtx|gtx|quadro)\b/i.test(text)?'NVIDIA':/\b(?:radeon|rx(?=\s*\d)|vega|amd)\b/i.test(text)?'AMD':/\b(?:intel|arc)\b/i.test(text)?'Intel':'';}
+function buildMetadata(b){
+  const parts=linkedBuildParts(b.id), cpus=new Set(), gpus=new Set(), sockets=new Set(), categories=new Set();
+  for(const p of parts){
+    categories.add(p.category);
+    const text=[p.brand,p.name,p.model].filter(Boolean).join(' ');
+    if(p.category==='CPU'||p.category==='Motherboard'){
+      const socket=normalizedSocket(p.specs?.socket);if(socket)sockets.add(socket);
+      const platform=socketPlatform(socket);if(platform)cpus.add(platform);
+      if(p.category==='CPU'){const brand=processorBrand(text);if(brand)cpus.add(brand);}
+    }
+    if(p.category==='GPU'){const brand=graphicsBrand(text);if(brand)gpus.add(brand);}
+    if(p.category==='Full PC'){const cpu=processorBrand(p.specs?.cpu||''),gpu=graphicsBrand(p.specs?.gpu||'');if(cpu)cpus.add(cpu);if(gpu)gpus.add(gpu);}
+  }
+  // No separate ready flag exists: infer readiness from core component coverage.
+  const ready=categories.has('Full PC')||['CPU','GPU','Motherboard','RAM','Storage','PSU','Case','Cooler'].every(k=>categories.has(k));
+  const status=Number(b.sale_price||0)>0?'sold':ready?'ready':'progress';
+  return {cpus,gpus,sockets,status,search:[b.name,b.created_date,buildCost(b.id),b.sale_price,...parts.map(p=>[p.category,p.brand,p.name,p.model,...Object.values(p.specs||{})].join(' '))].join(' ').toLowerCase()};
+}
+function matchesBuild(meta,f){return (!f.cpu||meta.cpus.has(f.cpu))&&(!f.socket||meta.sockets.has(f.socket))&&(!f.gpu||meta.gpus.has(f.gpu))&&(!f.status||meta.status===f.status)&&f.q.split(/\s+/).every(word=>meta.search.includes(word));}
+function refreshBuildSockets(){
+  const select=$('buildSocketFilter'),cpu=$('buildCpuFilter').value,previous=select.value;
+  const sockets=new Set(['AM4','AM5','LGA1150','LGA1151','LGA1200','LGA1700','LGA1851']);
+  for(const b of state.builds)for(const socket of buildMetadata(b).sockets)sockets.add(socket);
+  const options=[...sockets].filter(s=>!cpu||socketPlatform(s)===cpu).sort(filterText);
+  select.replaceChildren(new Option('Socket',''),...options.map(s=>new Option(s,s)));
+  select.value=options.includes(previous)?previous:'';
+}
+function applyBuildSearch(){appliedBuildSearch={cpu:$('buildCpuFilter').value,socket:$('buildSocketFilter').value,gpu:$('buildGpuFilter').value,status:$('buildStatusFilter').value,q:$('buildSearch').value.trim().toLowerCase()};renderBuilds();}
+function resetBuildSearch(){for(const id of ['buildCpuFilter','buildSocketFilter','buildGpuFilter','buildStatusFilter','buildSearch'])$(id).value='';appliedBuildSearch={cpu:'',socket:'',gpu:'',status:'',q:''};refreshBuildSockets();}
 function renderBuilds(){
   if(state.selectedBuildId===null){expandedBuilds.clear();buildPickerState.clear();}
   const existing=new Set(state.builds.map(b=>b.id));
   for(const id of expandedBuilds)if(!existing.has(id)){expandedBuilds.delete(id);buildPickerState.delete(id);}
-  const q=$("buildSearch").value.trim().toLowerCase();
-  const rows=state.builds.filter(b=>!q||`${b.name} ${b.created_date} ${buildCost(b.id)} ${b.sale_price}`.toLowerCase().includes(q));
+  refreshBuildSockets();
+  const rows=state.builds.filter(b=>matchesBuild(buildMetadata(b),appliedBuildSearch));
+  $("buildResults").textContent=`${rows.length} of ${state.builds.length} builds`;
   $("buildsList").innerHTML=rows.map(b=>{
     const groups=getBuildPartGroups(b.id), cost=buildCost(b.id), sale=Number(b.sale_price||0), sold=sale>0, profit=sale-cost, open=expandedBuilds.has(b.id), count=groups.reduce((n,g)=>n+g.qty,0);
-    return `<article class="item build-card"><button type="button" class="build-heading" aria-expanded="${open}" onclick="selectBuild(${b.id})"><span class="item-main"><span class="item-title">${escapeHtml(b.name)}</span><span class="item-sub">${count} parts · ${sold?'Sold':'In progress'} · ${escapeHtml(b.created_date||'')}</span></span><span class="build-chevron ${open?'open':''}" aria-hidden="true"></span></button>
+    return `<article class="item build-card"><button type="button" class="build-heading" aria-expanded="${open}" onclick="selectBuild(${b.id})"><span class="item-main"><span class="item-title">${escapeHtml(b.name)}</span><span class="item-sub">${count} parts · ${sold?'Sold':buildMetadata(b).status==='ready'?'Ready to sell':'In progress'} · ${escapeHtml(b.created_date||'')}</span></span><span class="build-chevron ${open?'open':''}" aria-hidden="true"></span></button>
       <div class="build-metrics"><div><small>Build cost</small><strong>${money(cost)}</strong></div><div><small>Sale price</small><strong>${sold?money(sale):'Not set'}</strong></div><div><small>Profit</small><strong class="${sold?(profit>=0?'exp-positive':'exp-negative'):'muted'}">${sold?money(profit):'—'}</strong></div></div>
       <div class="item-actions"><button onclick="editBuild(${b.id})">Edit</button><button onclick="setSalePrice(${b.id})">Set Sale</button><button class="danger" onclick="deleteBuild(${b.id})">Delete</button></div>
       ${open?`<div class="build-expanded"><div class="section-heading build-parts-heading"><h2>Parts used (${count})</h2><button class="primary" onclick="toggleBuildPicker(${b.id})" aria-expanded="${pickerState(b.id).open}">${pickerState(b.id).open?'− Close':'＋ Add Part'}</button></div><div id="buildPicker-${b.id}" ${pickerState(b.id).open?'':'hidden'}></div><div class="mini-list">${groups.map(g=>`<div class="mini-row build-part-row"><span class="build-part-info"><small class="muted">${escapeHtml(g.category)}</small><strong>${escapeHtml(g.name)}</strong><em>Qty ${g.qty} · ${money(g.price)} ea</em></span><div class="build-part-actions"><strong>${money(g.subtotal)}</strong><button class="danger" onclick="removePartGroup('${g.ids.join(',')}',${b.id})">Remove</button></div></div>`).join('')||'<p class="muted">No parts assigned yet.</p>'}</div></div>`:''}</article>`;
@@ -606,7 +654,7 @@ function selectBuild(id,forceOpen=false){
 function toggleBuildPicker(id){const f=pickerState(id);f.open=!f.open;renderBuilds();}
 function renderBuildPicker(id){
   const panel=$('buildPicker-'+id);if(!panel)return;const f=pickerState(id);
-  panel.innerHTML=`<div class="build-picker"><input type="search" aria-label="Search available inventory" placeholder="Search available inventory…" data-picker-search><button type="button" class="filter-toggle" data-picker-toggle aria-expanded="${f.filters}"><span>Filters <span data-picker-count></span></span><span class="build-chevron ${f.filters?'open':''}" aria-hidden="true"></span></button><div data-picker-filters ${f.filters?'':'hidden'}><div class="filter-grid"><label>Component type<select data-picker-field="category"></select></label><label>Brand<select data-picker-field="brand"></select></label><label>Source<select data-picker-field="source"></select></label><label>Sort by<select data-picker-field="sort">${$('inventorySort').innerHTML}</select></label></div><div class="filter-grid" data-picker-specs></div><button class="filter-reset" data-picker-reset>Reset filters</button></div><p class="muted filter-results" data-picker-results-count></p><div class="build-picker-results" data-picker-results></div></div>`;
+  panel.innerHTML=`<div class="build-picker"><input type="search" aria-label="Search available inventory" placeholder="Search available inventory…" data-picker-search><div class="inventory-filter-row"><button type="button" class="filter-toggle" data-picker-toggle aria-expanded="${f.filters}"><span>Filters <span data-picker-count></span></span><span class="build-chevron ${f.filters?'open':''}" aria-hidden="true"></span></button><button type="button" class="filter-reset toolbar-reset" data-picker-reset>Reset filters</button></div><div data-picker-filters ${f.filters?'':'hidden'}><div class="filter-grid"><label>Component type<select data-picker-field="category"></select></label><label>Brand<select data-picker-field="brand"></select></label><label>Source<select data-picker-field="source"></select></label><label>Sort by<select data-picker-field="sort">${$('inventorySort').innerHTML}</select></label></div><div class="filter-grid" data-picker-specs></div></div><p class="muted filter-results" data-picker-results-count></p><div class="build-picker-results" data-picker-results></div></div>`;
   const find=sel=>panel.querySelector(sel), search=find('[data-picker-search]');search.value=f.q;
   search.oninput=()=>{f.q=search.value;renderBuildPickerResults(id);};
   find('[data-picker-toggle]').onclick=()=>{f.filters=!f.filters;find('[data-picker-filters]').hidden=!f.filters;find('[data-picker-toggle]').setAttribute('aria-expanded',String(f.filters));find('[data-picker-toggle] .build-chevron').classList.toggle('open',f.filters);};
