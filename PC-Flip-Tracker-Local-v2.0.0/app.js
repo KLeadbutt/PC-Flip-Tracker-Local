@@ -1,5 +1,5 @@
 
-const APP_VERSION = "2.2.2-local";
+const APP_VERSION = "2.2.3-local";
 
 let state = {
   inventory: [],
@@ -129,9 +129,6 @@ function bindUI(){
   $("inventoryDeleteSelectedBtn").addEventListener("click", deleteSelectedInventory);
 
   $("newBuildBtn").addEventListener("click", createBuild);
-  $("setSaleBtn").addEventListener("click", setSalePrice);
-  $("deleteBuildBtn").addEventListener("click", deleteBuild);
-  $("usePartBtn").addEventListener("click", usePart);
   $("buildSearch").addEventListener("input", renderBuilds);
 
   $("newNoteBtn").addEventListener("click", createNote);
@@ -161,8 +158,6 @@ function renderAll(){
   updateProfitAndDashboard();
   renderInventory();
   renderBuilds();
-  renderAvailableParts();
-  renderBuildParts();
   renderNotes();
   Experimental.render();
 }
@@ -517,14 +512,14 @@ async function createBuildFromSelectedInventory(){
 
 async function createBuild(){
   const name = prompt("Build name:");
-  if(!name) return;
-  const { error } = await local.from("builds").insert({
+  if(!name || !name.trim()) return;
+  const { data, error } = await local.from("builds").insert({
     name: name.trim(),
     created_date: today(),
     sale_price: 0
-  });
+  }).select().single();
   if(error) return alert(error.message);
-  await loadAll();
+  await loadAll();selectBuild(data.id,true);
 }
 
 function buildGroupKey(part){
@@ -582,62 +577,68 @@ function buildCost(buildId){
   return getBuildPartGroups(buildId).reduce((sum, group) => sum + group.subtotal, 0);
 }
 
+const expandedBuilds = new Set();
+const buildPickerState = new Map();
+function pickerState(id){
+  if(!buildPickerState.has(id))buildPickerState.set(id,{open:false,filters:false,q:'',category:'',brand:'',source:'',specs:{},sort:'newest'});
+  return buildPickerState.get(id);
+}
 function renderBuilds(){
-  const q = $("buildSearch").value.toLowerCase();
-  const rows = state.builds.filter(b => {
-    const cost = buildCost(b.id);
-    const profit = Number(b.sale_price||0)-cost;
-    const text = `${b.id} ${b.name} ${b.created_date} ${cost} ${b.sale_price} ${profit}`.toLowerCase();
-    return !q || text.includes(q);
-  });
-  $("buildsList").innerHTML = rows.map(b => {
-    const cost = buildCost(b.id);
-    const sale = Number(b.sale_price||0);
-    const profit = sale - cost;
-    return `<div class="item ${Number(state.selectedBuildId)===Number(b.id) ? "selected":""}" onclick="selectBuild(${b.id})">
-      <div class="item-top">
-        <div><div class="item-title">${escapeHtml(b.name)}</div><div class="item-sub">${escapeHtml(b.created_date || "")} • Cost ${money(cost)} • Sale ${money(sale)}</div></div>
-        <div class="item-price" style="color:${profit>=0 ? "var(--green)" : "var(--danger)"}">${money(profit)}</div>
-      </div>
-    </div>`;
-  }).join("") || `<div class="card"><p class="muted">No builds found.</p></div>`;
+  if(state.selectedBuildId===null){expandedBuilds.clear();buildPickerState.clear();}
+  const existing=new Set(state.builds.map(b=>b.id));
+  for(const id of expandedBuilds)if(!existing.has(id)){expandedBuilds.delete(id);buildPickerState.delete(id);}
+  const q=$("buildSearch").value.trim().toLowerCase();
+  const rows=state.builds.filter(b=>!q||`${b.name} ${b.created_date} ${buildCost(b.id)} ${b.sale_price}`.toLowerCase().includes(q));
+  $("buildsList").innerHTML=rows.map(b=>{
+    const groups=getBuildPartGroups(b.id), cost=buildCost(b.id), sale=Number(b.sale_price||0), sold=sale>0, profit=sale-cost, open=expandedBuilds.has(b.id), count=groups.reduce((n,g)=>n+g.qty,0);
+    return `<article class="item build-card"><button type="button" class="build-heading" aria-expanded="${open}" onclick="selectBuild(${b.id})"><span class="item-main"><span class="item-title">${escapeHtml(b.name)}</span><span class="item-sub">${count} parts · ${sold?'Sold':'In progress'} · ${escapeHtml(b.created_date||'')}</span></span><span class="build-chevron ${open?'open':''}" aria-hidden="true"></span></button>
+      <div class="build-metrics"><div><small>Build cost</small><strong>${money(cost)}</strong></div><div><small>Sale price</small><strong>${sold?money(sale):'Not set'}</strong></div><div><small>Profit</small><strong class="${sold?(profit>=0?'exp-positive':'exp-negative'):'muted'}">${sold?money(profit):'—'}</strong></div></div>
+      <div class="item-actions"><button onclick="editBuild(${b.id})">Edit</button><button onclick="setSalePrice(${b.id})">Set Sale</button><button class="danger" onclick="deleteBuild(${b.id})">Delete</button></div>
+      ${open?`<div class="build-expanded"><div class="section-heading build-parts-heading"><h2>Parts used (${count})</h2><button class="primary" onclick="toggleBuildPicker(${b.id})" aria-expanded="${pickerState(b.id).open}">${pickerState(b.id).open?'− Close':'＋ Add Part'}</button></div><div id="buildPicker-${b.id}" ${pickerState(b.id).open?'':'hidden'}></div><div class="mini-list">${groups.map(g=>`<div class="mini-row build-part-row"><span class="build-part-info"><small class="muted">${escapeHtml(g.category)}</small><strong>${escapeHtml(g.name)}</strong><em>Qty ${g.qty} · ${money(g.price)} ea</em></span><div class="build-part-actions"><strong>${money(g.subtotal)}</strong><button class="danger" onclick="removePartGroup('${g.ids.join(',')}',${b.id})">Remove</button></div></div>`).join('')||'<p class="muted">No parts assigned yet.</p>'}</div></div>`:''}</article>`;
+  }).join('')||'<div class="card"><p class="muted">No builds found.</p></div>';
+  for(const b of rows)if(expandedBuilds.has(b.id)&&pickerState(b.id).open)renderBuildPicker(b.id);
 }
-
-function selectBuild(id, forceOpen=false){
-  if(!forceOpen && Number(state.selectedBuildId) === Number(id)){
-    state.selectedBuildId = null;
-  } else {
-    state.selectedBuildId = id;
+function selectBuild(id,forceOpen=false){
+  id=Number(id);if(!state.builds.some(b=>b.id===id))return;
+  if(expandedBuilds.has(id)&&!forceOpen){expandedBuilds.delete(id);buildPickerState.delete(id);}else expandedBuilds.add(id);
+  state.selectedBuildId=expandedBuilds.size?[...expandedBuilds].at(-1):null;renderBuilds();
+}
+function toggleBuildPicker(id){const f=pickerState(id);f.open=!f.open;renderBuilds();}
+function renderBuildPicker(id){
+  const panel=$('buildPicker-'+id);if(!panel)return;const f=pickerState(id);
+  panel.innerHTML=`<div class="build-picker"><input type="search" aria-label="Search available inventory" placeholder="Search available inventory…" data-picker-search><button type="button" class="filter-toggle" data-picker-toggle aria-expanded="${f.filters}"><span>Filters <span data-picker-count></span></span><span class="build-chevron ${f.filters?'open':''}" aria-hidden="true"></span></button><div data-picker-filters ${f.filters?'':'hidden'}><div class="filter-grid"><label>Component type<select data-picker-field="category"></select></label><label>Brand<select data-picker-field="brand"></select></label><label>Source<select data-picker-field="source"></select></label><label>Sort by<select data-picker-field="sort">${$('inventorySort').innerHTML}</select></label></div><div class="filter-grid" data-picker-specs></div><button class="filter-reset" data-picker-reset>Reset filters</button></div><p class="muted filter-results" data-picker-results-count></p><div class="build-picker-results" data-picker-results></div></div>`;
+  const find=sel=>panel.querySelector(sel), search=find('[data-picker-search]');search.value=f.q;
+  search.oninput=()=>{f.q=search.value;renderBuildPickerResults(id);};
+  find('[data-picker-toggle]').onclick=()=>{f.filters=!f.filters;find('[data-picker-filters]').hidden=!f.filters;find('[data-picker-toggle]').setAttribute('aria-expanded',String(f.filters));find('[data-picker-toggle] .build-chevron').classList.toggle('open',f.filters);};
+  find('[data-picker-reset]').onclick=()=>{Object.assign(f,{category:'',brand:'',source:'',specs:{},sort:'newest'});renderBuildPicker(id);};
+  const stock=state.inventory.filter(p=>p.status==='In Stock'&&qtyOf(p)>0), categoryRows=stock.filter(p=>filterMatch(p.category,f.category));
+  for(const [key,rows,label] of [['category',stock,'All types'],['brand',categoryRows,'All brands'],['source',categoryRows,'All sources']]){
+    const select=find(`[data-picker-field="${key}"]`);fillFilter(select,rows,p=>p[key],label,f[key]);select.onchange=()=>{f[key]=select.value;if(key==='category'){f.brand='';f.source='';f.specs={};}renderBuildPicker(id);};
   }
-  renderBuilds();
-  renderAvailableParts();
-  renderBuildParts();
+  const sort=find('[data-picker-field="sort"]');sort.value=f.sort;sort.onchange=()=>{f.sort=sort.value;renderBuildPickerResults(id);};
+  const keys=new Map();if(f.category){for(const p of categoryRows)for(const [key,label] of PART_SPECS[p.category]||[])keys.set(key,label);}else{keys.set('socket','Socket type');for(const fields of Object.values(PART_SPECS))for(const [key,label] of fields)if(!keys.has(key)&&stock.some(p=>filterKey(p.specs?.[key])))keys.set(key,label);}
+  for(const key of Object.keys(f.specs))if(!keys.has(key))delete f.specs[key];
+  for(const [key,label] of keys){const wrap=document.createElement('label'),select=document.createElement('select');wrap.textContent=label;fillFilter(select,categoryRows,p=>p.specs?.[key],'Any',f.specs[key]||'');select.onchange=()=>{f.specs[key]=select.value;renderBuildPickerResults(id);};wrap.append(select);find('[data-picker-specs]').append(wrap);}
+  renderBuildPickerResults(id);
 }
-
-async function setSalePrice(){
-  if(!state.selectedBuildId) return alert("Select a build first.");
-  const build = state.builds.find(b => Number(b.id)===Number(state.selectedBuildId));
-  const price = prompt("Sale price:", build?.sale_price || 0);
-  if(price === null) return;
-  const sale = Number(String(price).replace(/[$,]/g,""));
-  if(!Number.isFinite(sale)||sale<0)return alert("Enter a valid sale price.");
-  const { error } = await local.from("builds").update({ sale_price: sale }).eq("id", state.selectedBuildId);
-  if(error) return alert(error.message);
-  await loadAll();
+function renderBuildPickerResults(id){
+  const panel=$('buildPicker-'+id);if(!panel)return;const f=pickerState(id),stock=state.inventory.filter(p=>p.status==='In Stock'&&qtyOf(p)>0),rows=inventoryFilterRows(stock,f.q.trim().toLowerCase(),'In Stock',f.category,f.brand,f.source,f.specs,f.sort);
+  const count=Number(!!f.category)+Number(!!f.brand)+Number(!!f.source)+Object.values(f.specs).filter(Boolean).length+Number(f.sort!=='newest');
+  panel.querySelector('[data-picker-count]').textContent=count?'('+count+')':'';panel.querySelector('[data-picker-toggle]').classList.toggle('filters-active',count>0);
+  panel.querySelector('[data-picker-results-count]').textContent=`${rows.length} of ${stock.length} available records`;
+  panel.querySelector('[data-picker-results]').innerHTML=rows.map(p=>`<div class="mini-row build-candidate"><span class="item-main"><strong>${escapeHtml(p.name)}</strong><small class="item-sub">${escapeHtml(p.category)} · Qty ${qtyOf(p)} · ${money(p.price)} ea</small></span><button type="button" aria-label="Add ${escapeHtml(p.name)}" onclick="addInventoryPartToBuild(${id},${p.id})">＋</button></div>`).join('')||'<p class="muted">No matching in-stock parts.</p>';
 }
-
-async function deleteBuild(){
-  if(!state.selectedBuildId) return alert("Select a build first.");
-  if(!confirm("Delete build and return parts to inventory?")) return;
-  try {await transact(d=>{const id=Number(state.selectedBuildId);const used=d.build_parts.filter(bp=>bp.build_id===id).map(bp=>bp.inventory_id);d.inventory.forEach(p=>{if(used.includes(p.id))p.status='In Stock';});d.build_parts=d.build_parts.filter(bp=>bp.build_id!==id);d.builds=d.builds.filter(b=>b.id!==id);},true);}catch(e){return alert(e.message);}
-  state.selectedBuildId = null;
-  await loadAll();
+async function editBuild(id){const b=state.builds.find(x=>x.id===id);if(!b)return;const name=prompt('Build name:',b.name);if(name===null)return;if(!name.trim())return alert('Enter a build name.');try{await transact(d=>{const row=d.builds.find(x=>x.id===id);if(!row)throw Error('Build no longer exists.');row.name=name.trim();},true);await loadAll();}catch(e){alert(e.message);}}
+async function setSalePrice(id){
+  const build=state.builds.find(b=>b.id===id);if(!build)return;
+  const price=prompt('Sale price (blank or 0 clears sale):',build.sale_price||'');if(price===null)return;
+  const sale=Number(String(price).replace(/[$,]/g,''));if(!Number.isFinite(sale)||sale<0)return alert('Enter a valid sale price.');
+  try{await transact(d=>{const b=d.builds.find(x=>x.id===id);if(!b)throw Error('Build no longer exists.');b.sale_price=sale;},true);await loadAll();}catch(e){alert(e.message);}
 }
-
-function renderAvailableParts(){
-  const select = $("availablePartSelect");
-  const parts = state.inventory.filter(p => p.status === "In Stock" && qtyOf(p) > 0);
-  select.innerHTML = parts.map(p => `<option value="${p.id}">${escapeHtml(p.category)} • ${escapeHtml(p.name)} • Qty ${qtyOf(p)} • ${money(p.price)} ea</option>`).join("");
+async function deleteBuild(id){
+  const build=state.builds.find(b=>b.id===id);if(!build||!confirm(`Delete ${build.name} and return its parts to inventory?`))return;
+  try{await transact(d=>{if(!d.builds.some(b=>b.id===id))throw Error('Build no longer exists.');const used=d.build_parts.filter(bp=>bp.build_id===id).map(bp=>bp.inventory_id);d.inventory.forEach(p=>{if(used.includes(p.id))p.status='In Stock';});d.build_parts=d.build_parts.filter(bp=>bp.build_id!==id);d.builds=d.builds.filter(b=>b.id!==id);},true);}catch(e){return alert(e.message);}
+  expandedBuilds.delete(id);buildPickerState.delete(id);state.selectedBuildId=expandedBuilds.size?[...expandedBuilds].at(-1):null;await loadAll();
 }
 
 async function addInventoryPartToBuild(buildId, invId, askQuantity=true, reload=true){
@@ -679,42 +680,12 @@ async function addInventoryPartToBuild(buildId, invId, askQuantity=true, reload=
   return true;
 }
 
-async function usePart(){
-  if(!state.selectedBuildId) return alert("Select a build first.");
-  const invId = Number($("availablePartSelect").value);
-  if(!invId) return alert("No in-stock part selected.");
-  await addInventoryPartToBuild(state.selectedBuildId, invId, true, true);
-}
-
-function renderBuildParts(){
-  const build = state.builds.find(b => Number(b.id)===Number(state.selectedBuildId));
-  $("selectedBuildTitle").textContent = build ? `Parts Used: ${build.name}` : "Parts Used";
-  $("selectedBuildHint").textContent = build ? "" : "Select a build";
-  if(!build){ $("buildPartsList").innerHTML = ""; return; }
-
-  const groups = getBuildPartGroups(build.id);
-  $("buildPartsList").innerHTML = groups.map(group => `
-    <div class="mini-row build-part-row">
-      <span class="build-part-info">${escapeHtml(group.name)} <em>Qty ${group.qty} • ${money(group.price)} ea</em></span>
-      <div class="build-part-actions"><strong>${money(group.subtotal)}</strong> <button class="danger" onclick="removePartGroup('${group.ids.join(",")}')">Delete</button></div>
-    </div>`).join("") || `<p class="muted">No parts assigned yet.</p>`;
-}
-
-async function removePartGroup(idsCsv){
-  if(!state.selectedBuildId) return;
-  const ids = String(idsCsv || "")
-    .split(",")
-    .map(id => Number(id))
-    .filter(id => Number.isFinite(id) && id > 0);
-
-  if(!ids.length) return;
-
-  try {await transact(d=>{const links=d.build_parts.filter(bp=>bp.build_id===Number(state.selectedBuildId)&&ids.includes(bp.inventory_id));const used=links.map(bp=>bp.inventory_id);d.build_parts=d.build_parts.filter(bp=>!links.includes(bp));d.inventory.forEach(p=>{if(used.includes(p.id))p.status='In Stock';});},true);}catch(e){return alert(e.message);}
+async function removePartGroup(idsCsv,buildId){
+  const ids=String(idsCsv||'').split(',').map(Number).filter(id=>Number.isSafeInteger(id)&&id>0);
+  if(!ids.length||!state.builds.some(b=>b.id===buildId))return;
+  if(!confirm('Remove these parts from this build and return them to inventory?'))return;
+  try{await transact(d=>{const links=d.build_parts.filter(bp=>bp.build_id===buildId&&ids.includes(bp.inventory_id));const used=links.map(bp=>bp.inventory_id);d.build_parts=d.build_parts.filter(bp=>!links.includes(bp));d.inventory.forEach(p=>{if(used.includes(p.id))p.status='In Stock';});},true);}catch(e){return alert(e.message);}
   await loadAll();
-}
-
-async function removePart(invId){
-  await removePartGroup(String(invId));
 }
 
 async function createNote(){

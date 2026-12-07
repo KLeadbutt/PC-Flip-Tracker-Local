@@ -104,28 +104,11 @@
         </section>
 
         <section id="buildsPage" class="page">
-          <div class="card compact">
-            <div class="toolbar-row">
-              <button id="newBuildBtn" class="primary">New Build</button>
-              <button id="setSaleBtn">Set Sale</button>
-              <button id="deleteBuildBtn" class="danger">Delete</button>
-              <input id="buildSearch" placeholder="Search builds..." />
-            </div>
-          </div>
-
+          <div class="card compact"><div class="inventory-search-row">
+            <input id="buildSearch" type="search" aria-label="Search builds" placeholder="Search builds..." />
+            <button id="newBuildBtn" class="primary add-part-toggle" aria-label="New build"><span class="plus-glyph" aria-hidden="true"></span></button>
+          </div></div>
           <div id="buildsList" class="list"></div>
-
-          <div class="card">
-            <div class="section-heading">
-              <h2 id="selectedBuildTitle">Parts Used</h2>
-              <span id="selectedBuildHint">Select a build</span>
-            </div>
-            <div class="toolbar-row">
-              <select id="availablePartSelect"></select>
-              <button id="usePartBtn" class="primary">Use Part</button>
-            </div>
-            <div id="buildPartsList" class="mini-list"></div>
-          </div>
         </section>
 
         <section id="notesPage" class="page">
@@ -181,7 +164,7 @@
             <button id="checkUpdateBtn">Check for Updates</button>
             <button id="applyUpdateBtn" class="primary" hidden>Apply Update</button>
             <p id="updateStatus" class="muted" role="status"></p>
-            <details><summary>Changelog</summary><h3>v2.2.2</h3><ul><li>Build planner target sale price is optional; estimated profit stays unset until priced.</li></ul><h3>v2.2.1</h3><ul><li>Mobile date field sizing and centered inventory controls.</li><li>Marketplace default and reusable custom sources.</li><li>Trusted-device credential persistence and diagnostics.</li><li>Editable build plans, capital transfers, personal upgrade parts and actual prices.</li></ul><h3>v2.2.0</h3><ul><li>Optional Experimental workspace: capital, upgrade fund, build planner, expenses, analytics and price history.</li><li>Experimental records sync in a separate encrypted file with separate backups and conflict recovery.</li></ul><h3>v2.1.1</h3><ul><li>Optional trusted-device automatic sync unlock. Lock removes device trust.</li></ul><h3>v2.1.0</h3><ul><li>Optional encrypted private GitHub synchronization, conflict protection and desktop layout.</li></ul><h3>v2.0.4</h3><ul><li>Collapsible inventory filters by component, brand, status, source and recorded specifications.</li><li>Inventory sorting and matching result count.</li></ul><h3>v2.0.3</h3><ul><li>Compact inventory search with a collapsible add/edit form.</li><li>Brand, model and category-specific specifications.</li><li>Existing parts and pending purchases remain compatible.</li></ul><h3>v2.0.2</h3><ul><li>Track future purchases in Parts.</li><li>Mark pending parts Bought or Not Bought; adjust actual purchase price.</li><li>Pending purchases excluded from spending, stock and builds.</li></ul><h3>v2.0.1</h3><ul><li>Correct local dates for new inventory and builds.</li><li>Quiet update controls and status in Settings.</li><li>Last backup export timestamp.</li></ul><h3>v2.0.0</h3><p>Initial offline Local Edition with inventory, builds, notes and backups.</p></details>
+            <details><summary>Changelog</summary><h3>v2.2.3</h3><ul><li>Builds expand inline with searchable, filterable in-stock part selection.</li><li>Per-build edit, sale and delete actions; unsold profit displays as unset.</li><li>Color-coded component status in Experimental plans.</li></ul><h3>v2.2.2</h3><ul><li>Build planner target sale price is optional; estimated profit stays unset until priced.</li></ul><h3>v2.2.1</h3><ul><li>Mobile date field sizing and centered inventory controls.</li><li>Marketplace default and reusable custom sources.</li><li>Trusted-device credential persistence and diagnostics.</li><li>Editable build plans, capital transfers, personal upgrade parts and actual prices.</li></ul><h3>v2.2.0</h3><ul><li>Optional Experimental workspace: capital, upgrade fund, build planner, expenses, analytics and price history.</li><li>Experimental records sync in a separate encrypted file with separate backups and conflict recovery.</li></ul><h3>v2.1.1</h3><ul><li>Optional trusted-device automatic sync unlock. Lock removes device trust.</li></ul><h3>v2.1.0</h3><ul><li>Optional encrypted private GitHub synchronization, conflict protection and desktop layout.</li></ul><h3>v2.0.4</h3><ul><li>Collapsible inventory filters by component, brand, status, source and recorded specifications.</li><li>Inventory sorting and matching result count.</li></ul><h3>v2.0.3</h3><ul><li>Compact inventory search with a collapsible add/edit form.</li><li>Brand, model and category-specific specifications.</li><li>Existing parts and pending purchases remain compatible.</li></ul><h3>v2.0.2</h3><ul><li>Track future purchases in Parts.</li><li>Mark pending parts Bought or Not Bought; adjust actual purchase price.</li><li>Pending purchases excluded from spending, stock and builds.</li></ul><h3>v2.0.1</h3><ul><li>Correct local dates for new inventory and builds.</li><li>Quiet update controls and status in Settings.</li><li>Last backup export timestamp.</li></ul><h3>v2.0.0</h3><p>Initial offline Local Edition with inventory, builds, notes and backups.</p></details>
           </div>
           <div class="card">
             <h2>Install on iPhone</h2>
